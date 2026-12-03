@@ -79,8 +79,8 @@ func confDir() (string, bool) {
 	return dir, true
 }
 
-// confDirFromProcess reads --conf-dir out of the running dnsmasq's command
-// line.
+// confDirFromProcess reads the conf-dir out of the running dnsmasq: from its
+// command line, or from the configuration file its command line names.
 func confDirFromProcess() (string, bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -98,7 +98,7 @@ func confDirFromProcess() (string, bool) {
 			continue
 		}
 		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-		dir, ok := confDirFromCmdline(args)
+		dir, ok := confDirFromCmdline(args, os.ReadFile)
 		if !ok {
 			continue
 		}
@@ -112,27 +112,88 @@ func confDirFromProcess() (string, bool) {
 	return "", false
 }
 
-// confDirFromCmdline picks --conf-dir out of one process's arguments, if that
-// process is dnsmasq.
-func confDirFromCmdline(args []string) (string, bool) {
+// confDirFromCmdline finds the conf-dir of one process, if that process is
+// dnsmasq: on its command line, or in the configuration file the command line
+// names with -C.
+//
+// The second half is not an edge case, it is current OpenWrt. Its init script
+// starts `dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c` and writes
+// `conf-dir=/tmp/dnsmasq.cfg01411c.d` into that file, so the command line has
+// no --conf-dir to find. Reading only the command line, this found nothing on
+// such a device; the default /tmp/dnsmasq.d did not exist there either; and
+// Apply fell through to the uci path — which commits `noresolv` and
+// `server=127.0.0.1#15353` to flash. That is the one place those two lines
+// must never be: a device that loses power while connected boots with its
+// resolver pointed at a core that is not running, which is the bootstrap
+// deadlock internal/bootdns exists to route around. It was found on a
+// DivineWRT 25.12 router whose /etc/config/dhcp carried both lines while the
+// snippet directory dnsmasq really reads sat empty beside it.
+//
+// read is os.ReadFile outside tests.
+func confDirFromCmdline(args []string, read func(string) ([]byte, error)) (string, bool) {
 	if len(args) == 0 || !strings.Contains(args[0], "dnsmasq") {
 		return "", false
 	}
-	for _, arg := range args {
-		v, ok := strings.CutPrefix(arg, "--conf-dir=")
-		if !ok {
+	var files []string
+	// The value of an option given as two arguments is not skipped over: it is
+	// a path, it starts with none of the prefixes below, and a skip that no
+	// input could tell from its absence would be a line kept on faith.
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		switch {
+		case strings.HasPrefix(arg, "--conf-dir="):
+			if dir := confDirValue(strings.TrimPrefix(arg, "--conf-dir=")); dir != "" {
+				return dir, true
+			}
+		case arg == "--conf-dir" || arg == "-7":
+			if dir := confDirValue(next); dir != "" {
+				return dir, true
+			}
+		case strings.HasPrefix(arg, "-7"):
+			if dir := confDirValue(arg[2:]); dir != "" {
+				return dir, true
+			}
+		case strings.HasPrefix(arg, "--conf-file="):
+			files = append(files, strings.TrimPrefix(arg, "--conf-file="))
+		case arg == "--conf-file" || arg == "-C":
+			files = append(files, next)
+		case strings.HasPrefix(arg, "-C"):
+			files = append(files, arg[2:])
+		}
+	}
+	// The command line wins over the file, which is also dnsmasq's own order:
+	// the file is read only when the command line had nothing to say.
+	for _, f := range files {
+		if f == "" {
 			continue
 		}
-		// The value can carry a filename filter: "/tmp/dnsmasq.d/cfg01411c,*"
-		// means "this directory, every file in it".
-		if i := strings.IndexByte(v, ','); i >= 0 {
-			v = v[:i]
+		raw, err := read(f)
+		if err != nil {
+			continue
 		}
-		if v != "" {
-			return v, true
+		for _, line := range strings.Split(string(raw), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "conf-dir="); ok {
+				if dir := confDirValue(v); dir != "" {
+					return dir, true
+				}
+			}
 		}
 	}
 	return "", false
+}
+
+// confDirValue is the directory part of a conf-dir value. The value can carry
+// a filename filter: "/tmp/dnsmasq.d/cfg01411c,*" means "this directory, every
+// file in it".
+func confDirValue(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
 }
 
 // dnsmasqPresent reports whether dnsmasq is installed at all, which decides
