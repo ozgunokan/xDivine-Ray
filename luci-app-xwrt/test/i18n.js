@@ -59,6 +59,13 @@ function loadCatalog() {
 	// through to English without throwing, which is itself worth asserting.
 	global.baseclass = { extend: function(o) { return o; } };
 	global.window = {};
+	// "No language anywhere" has to be made true, not assumed. Node 21 and
+	// later define a global `navigator` whose language is the machine's own
+	// locale, so on a developer's machine set to Turkish this check failed on a
+	// catalog with nothing wrong with it — and passed in CI, which runs Node 20.
+	Object.defineProperty(global, 'navigator', {
+		value: undefined, configurable: true, writable: true
+	});
 	var src = fs.readFileSync(path.join(BASE, 'xwrt', 'i18n.js'), 'utf8');
 	var mod = new Function(src)();
 	if (mod.language() !== 'en')
