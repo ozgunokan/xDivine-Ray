@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // The device's own firewall, as opposed to the capture rules in this package.
@@ -74,10 +75,28 @@ func SystemCheck() SystemState {
 		if m.probe() {
 			return SystemState{Known: true, Loaded: true}
 		}
+		// Once more before saying so. `/etc/init.d/firewall restart` deletes
+		// the table and builds it again, and on a DivineWRT router the table was
+		// measured absent for half a second of every restart — while a reload
+		// replaces it in one transaction and leaves no gap at all. Modem scripts
+		// restart the firewall on every reconnect, so a check every two minutes
+		// lands in that half second sooner or later, and then the status page
+		// spends two minutes telling somebody their firewall is gone. A firewall
+		// that is really missing is still missing a few seconds later; one that
+		// was being rebuilt is back.
+		sleep(recheckAfter)
+		if m.probe() {
+			return SystemState{Known: true, Loaded: true}
+		}
 		return SystemState{Known: true, Reason: RenderError()}
 	}
 	return SystemState{}
 }
+
+// recheckAfter is how long a missing table is given to come back. A restart
+// rebuilds it in well under this; the check runs in the background, so nothing
+// waits for it.
+var recheckAfter = 3 * time.Second
 
 // Seams. Replaced in tests, which have neither a kernel nor a firewall manager.
 var (
@@ -92,6 +111,7 @@ var (
 		}
 		return strings.Contains(string(out), want)
 	}
+	sleep          = time.Sleep
 	fw4CheckOutput = func() (string, bool) {
 		cmd := exec.Command("fw4", "check")
 		out, err := cmd.CombinedOutput()

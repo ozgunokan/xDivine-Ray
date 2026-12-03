@@ -3,6 +3,7 @@ package fw
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // The device's own firewall, and the hour it cost somebody.
@@ -28,8 +29,12 @@ import (
 // withSeams replaces the three things that talk to the device.
 func withSeams(t *testing.T, bins []string, kernel map[string]string, check string, checkOK bool) {
 	t.Helper()
-	oldHave, oldKernel, oldCheck := haveBinary, kernelHas, fw4CheckOutput
-	t.Cleanup(func() { haveBinary, kernelHas, fw4CheckOutput = oldHave, oldKernel, oldCheck })
+	oldHave, oldKernel, oldCheck, oldSleep := haveBinary, kernelHas, fw4CheckOutput, sleep
+	t.Cleanup(func() {
+		haveBinary, kernelHas, fw4CheckOutput, sleep = oldHave, oldKernel, oldCheck, oldSleep
+	})
+	// The re-check waits; a test has nothing to wait for.
+	sleep = func(time.Duration) {}
 
 	haveBinary = func(name string) bool {
 		for _, b := range bins {
@@ -156,5 +161,32 @@ func TestNoFw4MeansNoReason(t *testing.T) {
 	withSeams(t, []string{"fw3"}, nil, brokenTTLFile, false)
 	if got := RenderError(); got != "" {
 		t.Fatalf("fw4 is not installed and it still reported: %q", got)
+	}
+}
+
+// A firewall being restarted is not a firewall that is missing.
+//
+// `/etc/init.d/firewall restart` deletes the fw4 table and builds it again; on
+// a real router the table was absent for half a second of every restart. A
+// check that lands there and believes it shows the warning for two minutes on a
+// router with nothing wrong with it — and modem scripts that restart the
+// firewall on every reconnect make landing there a matter of time.
+func TestAFirewallBeingRebuiltIsNotReportedMissing(t *testing.T) {
+	withSeams(t, []string{"fw4"}, nil, "", true)
+	asked := 0
+	kernelHas = func(_ string, _ []string, want string) bool {
+		asked++
+		// Gone the first time it is asked, back the next — a restart in flight.
+		return asked > 1 && want == "inet fw4"
+	}
+	waited := time.Duration(0)
+	sleep = func(d time.Duration) { waited += d }
+
+	got := SystemCheck()
+	if got.Down() {
+		t.Fatalf("a firewall caught mid-restart was reported missing: %+v", got)
+	}
+	if waited <= 0 {
+		t.Error("it looked again without giving the table any time to come back")
 	}
 }
