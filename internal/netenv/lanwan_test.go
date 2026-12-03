@@ -201,3 +201,44 @@ var errNotHere = errNotInstalled{}
 type errNotInstalled struct{}
 
 func (errNotInstalled) Error() string { return "not installed here" }
+
+// The upstream's own range leaves the LAN list whichever way it is written.
+//
+// ubus hands over a LAN as its network ("10.24.23.224/27") and the kernel hands
+// over the upstream device as its address ("10.24.23.229/27"). Compared as text
+// they never matched, so on a QMAP router the device came out of lan_devices
+// and its carrier range stayed in lan_cidrs — seen in `xwrt env` on a real one.
+// The test above could not see it: with no such device on the machine running
+// the tests, deviceCIDRs answered nothing and there was nothing to compare.
+func TestTheUpstreamsRangeIsDroppedWrittenAsAnAddress(t *testing.T) {
+	old := deviceCIDRs
+	t.Cleanup(func() { deviceCIDRs = old })
+	deviceCIDRs = func(dev string) []string {
+		if dev == "qmimux0" {
+			return []string{"10.24.23.229/27"}
+		}
+		return nil
+	}
+
+	e := &Env{
+		LANDevices: []string{"br-lan", "qmimux0"},
+		LANCIDRs:   []string{"192.168.1.0/24", "10.24.23.224/27"},
+		WANDevice:  "qmimux0",
+	}
+	e.classify()
+
+	if strings.Join(e.LANCIDRs, ",") != "192.168.1.0/24" {
+		t.Fatalf("lan_cidrs became %v; the upstream's range is still in it", e.LANCIDRs)
+	}
+}
+
+// The fallback reads LAN ranges off the device, which gives its address; ubus
+// gives the network. Both mean the same LAN and must come out as one network.
+func TestLANRangesAreNetworks(t *testing.T) {
+	e := &Env{LANCIDRs: []string{"192.168.1.1/24", "192.168.1.0/24", "not-a-cidr"}}
+	e.classify()
+
+	if got := strings.Join(e.LANCIDRs, ","); got != "192.168.1.0/24,not-a-cidr" {
+		t.Fatalf("lan_cidrs became %v", e.LANCIDRs)
+	}
+}

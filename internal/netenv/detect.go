@@ -375,8 +375,25 @@ func isWANName(name string) bool {
 // whatever named the upstream next.
 func (e *Env) classify() {
 	e.LANDevices = dedupe(e.LANDevices)
+	// Networks, not addresses. ubus reports a LAN as its network and the
+	// fallback reads the device, which gives its address; written both ways
+	// the same LAN appears twice, and the upstream's range is never recognised
+	// as the upstream's (see dropWANFromLAN).
+	for i, c := range e.LANCIDRs {
+		e.LANCIDRs[i] = networkOf(c)
+	}
 	e.LANCIDRs = dedupe(e.LANCIDRs)
 	e.dropWANFromLAN()
+}
+
+// networkOf rewrites "10.13.170.24/28" as "10.13.170.16/28". Anything that is
+// not a CIDR is returned as it was: this tidies, it does not judge.
+func networkOf(cidr string) string {
+	_, n, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return cidr
+	}
+	return n.String()
 }
 
 // dropWANFromLAN removes the upstream device, and the addresses that belong to
@@ -399,9 +416,15 @@ func (e *Env) dropWANFromLAN() {
 	}
 	e.LANDevices = devs
 
+	// Compared as networks. The kernel gives the upstream device's address
+	// ("10.13.170.24/28") and the LAN list holds networks ("10.13.170.16/28"),
+	// so compared as text the two never matched and nothing was ever dropped:
+	// the fix for the QMAP router took qmimux0 out of lan_devices and left its
+	// carrier range in lan_cidrs, where `xwrt env` on a QMAP router running
+	// 1.0.30 still showed it.
 	wan := map[string]bool{}
 	for _, c := range deviceCIDRs(e.WANDevice) {
-		wan[c] = true
+		wan[networkOf(c)] = true
 	}
 	if len(wan) == 0 {
 		return
@@ -514,8 +537,16 @@ func lanFallback(wanDev string) []string {
 	return others
 }
 
-// deviceCIDRs returns the IPv4 networks configured on a device.
-func deviceCIDRs(dev string) []string {
+// deviceCIDRs returns the IPv4 addresses configured on a device.
+//
+// The answer is in interface form, the device's own address with its prefix
+// ("10.13.170.24/28"), not the network ("10.13.170.16/28"): WANAddress is read
+// out of it. Anything comparing it against ranges has to normalise first — see
+// networkOf.
+//
+// A variable so a test can answer as a device would; the bug it lets a test
+// see was only ever visible with a real upstream device present.
+var deviceCIDRs = func(dev string) []string {
 	iface, err := net.InterfaceByName(dev)
 	if err != nil {
 		return nil
