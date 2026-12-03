@@ -129,6 +129,21 @@ case "$out" in
 		bad "the script accepted values it should have refused: $out" ;;
 esac
 
+# The dnsmasq snippet, in the directory current OpenWrt reads: beside
+# /tmp/dnsmasq.d, not inside it. The check and the removal both read one list,
+# so the check finding it is the removal finding it.
+snip="/tmp/dnsmasq.xwrttest$$.d"
+mkdir -p "$snip" && : > "$snip/xwrt.conf"
+out=$(PATH="$WORK/bin:$PATH" sh "$SCRIPT" --check 2>/dev/null)
+rm -rf "$snip"
+case "$out" in
+	*dnsmasq-snippet*)
+		ok "a snippet in /tmp/dnsmasq.<instance>.d is found" ;;
+	*)
+		bad "a snippet in /tmp/dnsmasq.<instance>.d is missed; an uninstall " \
+			"would leave the LAN resolving through a port nothing listens on" ;;
+esac
+
 echo
 [ "$fail" = 0 ] && echo "the teardown ends what is ours and nothing else"
 exit "$fail"

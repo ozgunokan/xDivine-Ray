@@ -97,15 +97,28 @@ end_ours() { # end_ours <kind>
 	kill -9 $pids 2>/dev/null
 }
 
+# snippets lists the dnsmasq snippets this daemon may have written, wherever
+# dnsmasq was reading them from.
+#
+# One list for both the check and the removal, because they had drifted into
+# two and both missed the directory current OpenWrt actually uses:
+# /tmp/dnsmasq.<instance>.d, beside /tmp/dnsmasq.d rather than inside it. While
+# the daemon could not find that directory either, it wrote to uci instead and
+# nothing was missed; once it could, an uninstall would have left the snippet
+# behind — no-resolv, and a server on a port nothing listens on any more, which
+# is the whole LAN without DNS after the package that explains it is gone.
+snippets() {
+	for f in /tmp/dnsmasq.d/xwrt.conf /tmp/dnsmasq.d/*/xwrt.conf \
+		/tmp/dnsmasq.*.d/xwrt.conf; do
+		[ -f "$f" ] && echo "$f"
+	done
+}
+
 leftovers() {
 	out=""
 	command -v nft >/dev/null 2>&1 && nft list table ip xwrt >/dev/null 2>&1 &&
 		out="$out capture-rules"
-	[ -f /tmp/dnsmasq.d/xwrt.conf ] && out="$out dnsmasq-snippet"
-	for f in /tmp/dnsmasq.d/*/xwrt.conf; do
-		[ -f "$f" ] && out="$out dnsmasq-snippet"
-		break
-	done
+	[ -n "$(snippets)" ] && out="$out dnsmasq-snippet"
 	[ -f /etc/xwrt-dns.state ] && out="$out dns-state"
 	ip link show "$TUNDEV" >/dev/null 2>&1 && out="$out $TUNDEV"
 	[ -n "$(ours core)" ] && out="$out core-process"
@@ -180,9 +193,8 @@ if command -v nft >/dev/null 2>&1 && nft list table ip xwrt >/dev/null 2>&1; the
 fi
 
 dnsmasq_dirty=""
-for f in /tmp/dnsmasq.d/xwrt.conf /tmp/dnsmasq.d/*/xwrt.conf; do
-	[ -f "$f" ] || continue
-	echo "    a dnsmasq snippet was still there; removing it"
+for f in $(snippets); do
+	echo "    a dnsmasq snippet was still there; removing it ($f)"
 	rm -f "$f"
 	dnsmasq_dirty=1
 done
