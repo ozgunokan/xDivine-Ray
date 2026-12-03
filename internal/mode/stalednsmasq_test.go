@@ -272,3 +272,89 @@ func recordedState(t *testing.T, content string) {
 	uciStateFile = state
 	t.Cleanup(func() { uciStateFile = old })
 }
+
+// --- dnsmasq left with nothing to ask ------------------------------------------
+//
+// Up to 1.0.30 a stop that did not finish could leave our noresolv=1 in flash
+// with no server line, and from then on every disconnect left the LAN unable
+// to resolve anything. A DivineWRT router was found in exactly that state:
+// dnsmasq logging "no upstream servers configured" and answering REFUSED.
+
+// noUpstreamProbe makes the local resolver answer as dnsmasq with no upstream
+// does, and counts how often it was asked.
+func noUpstreamProbe(t *testing.T, reply error) *int {
+	t.Helper()
+	old := probeLocal
+	t.Cleanup(func() { probeLocal = old })
+	asked := 0
+	probeLocal = func() error { asked++; return reply }
+	return &asked
+}
+
+func TestANoresolvThatLeavesNothingToAskIsCleared(t *testing.T) {
+	f := &fakeUCIState{noresolv: "1", hasNR: true}
+	f.install(t)
+	noUpstreamProbe(t, answered{rcodeRefused})
+
+	d := staleDNS(t)
+	if err := d.Revert(); err != nil {
+		t.Fatal(err)
+	}
+	if f.hasNR {
+		t.Fatal("noresolv was left set on a dnsmasq that refuses every question")
+	}
+	if !f.committed {
+		t.Fatal("the repair was not committed, so a reboot brings the outage back")
+	}
+	if !d.RepairedNoUpstream {
+		t.Fatal("a setting on the device was changed without the caller being told")
+	}
+}
+
+// The proof has three parts and each one alone is not enough.
+func TestNoresolvIsLeftAloneWithoutAllTheProof(t *testing.T) {
+	cases := []struct {
+		name  string
+		state fakeUCIState
+		reply error
+	}{
+		// The operator names upstreams another way and dnsmasq answers.
+		{"dnsmasq answers", fakeUCIState{noresolv: "1", hasNR: true}, nil},
+		// A failure that is not "I have nobody to ask".
+		{"dnsmasq fails otherwise", fakeUCIState{noresolv: "1", hasNR: true}, errUnresolving},
+		{"dnsmasq answers NOTIMP", fakeUCIState{noresolv: "1", hasNR: true}, answered{4}},
+		// An upstream is configured; noresolv is then a real preference.
+		{"a server is configured", fakeUCIState{servers: []string{"9.9.9.9"}, noresolv: "1", hasNR: true}, answered{rcodeRefused}},
+		// noresolv is off already.
+		{"noresolv off", fakeUCIState{noresolv: "0", hasNR: true}, answered{rcodeRefused}},
+		{"noresolv unset", fakeUCIState{}, answered{rcodeRefused}},
+	}
+	for _, c := range cases {
+		f := c.state
+		f.install(t)
+		noUpstreamProbe(t, c.reply)
+
+		d := staleDNS(t)
+		if err := d.Revert(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if d.RepairedNoUpstream || f.committed {
+			t.Errorf("%s: the configuration was changed: %v", c.name, f.ran)
+		}
+	}
+}
+
+// dnsmasq is only asked once the configuration already looks broken: a healthy
+// device pays two uci reads, not a query.
+func TestAHealthyDeviceIsNotProbed(t *testing.T) {
+	f := &fakeUCIState{servers: []string{"9.9.9.9"}}
+	f.install(t)
+	asked := noUpstreamProbe(t, nil)
+
+	if err := staleDNS(t).Revert(); err != nil {
+		t.Fatal(err)
+	}
+	if *asked != 0 {
+		t.Fatalf("dnsmasq was queried %d time(s) on a device with nothing wrong", *asked)
+	}
+}

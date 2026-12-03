@@ -49,6 +49,10 @@ type DNS struct {
 	// viaUCI records that the dhcp configuration was edited rather than a
 	// snippet written, which Revert has to undo differently.
 	viaUCI bool
+	// RepairedNoUpstream is set by a Revert that cleared a noresolv leaving
+	// dnsmasq nothing to ask, so the caller can say so in the log. It changed
+	// a setting on the device, and that is never done silently.
+	RepairedNoUpstream bool
 }
 
 // confDir returns the directory dnsmasq includes, and whether dnsmasq looks
@@ -515,8 +519,27 @@ func probeOnce(port int) error {
 	case 2:
 		return errUnresolving
 	default:
-		return fmt.Errorf("the resolver answered with rcode %d", rcode)
+		return answered{rcode}
 	}
+}
+
+// answered is a well-formed reply that refused or failed the question: the
+// resolver is on its socket and said no. Which no it was matters to one
+// caller — REFUSED from dnsmasq is how it says it has no upstream at all — and
+// that it was an answer at all matters to another. See probeListening.
+type answered struct{ rcode byte }
+
+func (a answered) Error() string {
+	return fmt.Sprintf("the resolver answered with rcode %d", a.rcode)
+}
+
+// rcodeRefused is DNS REFUSED, which dnsmasq answers when it has no upstream
+// server to forward to.
+const rcodeRefused = 5
+
+func isRefusedAnswer(err error) bool {
+	var a answered
+	return errors.As(err, &a) && a.rcode == rcodeRefused
 }
 
 // isRefused reports the one error that means "not started yet" rather than
@@ -559,11 +582,26 @@ func (d *DNS) Revert() error {
 
 	// Nothing was in place, so there is nothing to restart and no reason to
 	// interrupt name resolution for everyone while doing it.
-	if !snippet && !edited {
-		return firstErr
+	if snippet || edited {
+		if err := restartDnsmasq(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	if err := restartDnsmasq(); err != nil && firstErr == nil {
+
+	// With ours gone, what dnsmasq is left with is the operator's — or what an
+	// earlier version left in its place. Asked here because this is the moment
+	// the device is about to depend on it: a disconnect, or a start that has
+	// not connected yet. It costs two uci reads on a healthy device; dnsmasq is
+	// only asked when those already look like the broken shape.
+	repaired, err := d.repairNoUpstream()
+	if err != nil && firstErr == nil {
 		firstErr = err
+	}
+	if repaired {
+		d.RepairedNoUpstream = true
+		if err := restartDnsmasq(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	return firstErr
 }
@@ -754,8 +792,60 @@ func probeListening(port int) error {
 	// probeOnce turns "listening, but could not resolve" into an error. Here
 	// that is a pass: it took a query and wrote a reply, which is the entire
 	// question being asked.
-	if errors.Is(err, errUnresolving) {
+	//
+	// Every such reply, not only SERVFAIL. This used to pass SERVFAIL alone,
+	// and dnsmasq with no upstream answers REFUSED: so on a device left in that
+	// state, every teardown sat here for the whole fifteen-second budget
+	// against a dnsmasq that had been back on its socket since the first try,
+	// and then logged "could not restore the DNS configuration". Measured on a
+	// DivineWRT router: eighteen-second stops, every one of them, which is what
+	// the installer's one-second wait then tripped over.
+	var a answered
+	if errors.Is(err, errUnresolving) || errors.As(err, &a) {
 		return nil
 	}
 	return err
+}
+
+// probeLocal asks the device's own resolver one question. A seam: a test has
+// no dnsmasq.
+var probeLocal = func() error { return probeOnce(53) }
+
+// repairNoUpstream clears a noresolv that leaves dnsmasq with nothing to ask,
+// and reports whether it did.
+//
+// It acts only on proof, all three parts of it. noresolv is set; no server is
+// configured in uci; and dnsmasq itself, asked a question, refuses it — which is
+// what dnsmasq does when it has no upstream anywhere. An operator who sets
+// noresolv and names upstreams some other way (a conf-file, a snippet of their
+// own) has a dnsmasq that answers, so the third part fails and nothing is
+// touched. What is left is a device whose LAN cannot resolve a single name
+// whenever the tunnel is down.
+//
+// That device exists in numbers. Up to 1.0.30 the conf-dir of current OpenWrt
+// was not found, so the daemon edited uci instead; one unclean stop left our
+// noresolv=1 in flash; the next connect recorded it as the operator's own; and
+// every disconnect from then on put it back with our server removed. Upgrading
+// fixes the cause (see confDirFromCmdline and revertUCI) but not what is already
+// in flash, and nothing else ever would.
+//
+// Not restored afterwards, because there is nothing to restore it to: the value
+// is gone in favour of dnsmasq's default, which is to use the upstream's own
+// resolvers — the only ones a device with its tunnel down can reach.
+func (d *DNS) repairNoUpstream() (bool, error) {
+	if v, ok := uciGet("dhcp.@dnsmasq[0].noresolv"); !ok || v == "0" {
+		return false, nil
+	}
+	if len(uciList("dhcp.@dnsmasq[0].server")) > 0 {
+		return false, nil
+	}
+	if !isRefusedAnswer(probeLocal()) {
+		return false, nil
+	}
+	_ = run("uci", "-q", "delete", "dhcp.@dnsmasq[0].noresolv")
+	if err := run("uci", "commit", "dhcp"); err != nil {
+		return true, fmt.Errorf("clear a noresolv that left dnsmasq with no "+
+			"upstream: %w", err)
+	}
+	return true, nil
 }

@@ -919,6 +919,7 @@ func (e *Engine) teardownLocked() {
 		if err := e.dns.Revert(); err != nil {
 			step.Warnf("could not restore the DNS configuration: %v", err)
 		}
+		logNoUpstreamRepair(step, e.dns)
 		e.dns = nil
 	}
 	if e.firewall != nil {
@@ -1038,9 +1039,24 @@ func (e *Engine) ClearStaleState() {
 
 	// The dnsmasq snippet is removed by Revert even when this process never
 	// wrote it, which is exactly the stale case.
-	if err := mode.NewDNS(&s).Revert(); err != nil {
+	dns := mode.NewDNS(&s)
+	if err := dns.Revert(); err != nil {
 		step.Warnf("could not clean up the DNS configuration from an earlier run: %v", err)
 	}
+	logNoUpstreamRepair(step, dns)
+}
+
+// logNoUpstreamRepair says so when a Revert changed the operator's dnsmasq
+// configuration. See mode.DNS.repairNoUpstream for why it may.
+func logNoUpstreamRepair(step *StepLog, d *mode.DNS) {
+	if d == nil || !d.RepairedNoUpstream {
+		return
+	}
+	step.Warnf("dnsmasq had noresolv set and no upstream server at all, and " +
+		"refused every question — so with the tunnel down nothing on the LAN " +
+		"could resolve a name. noresolv was cleared so dnsmasq uses the " +
+		"upstream link's resolvers again. Earlier versions could leave this " +
+		"behind after a stop that did not finish")
 }
 
 // Restore reconnects at startup, and one setting decides whether it does:
