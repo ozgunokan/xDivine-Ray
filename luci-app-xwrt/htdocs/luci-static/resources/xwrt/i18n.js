@@ -1002,6 +1002,8 @@ var TR = {
 		"Hakkında",
 	"xDivine-Ray is a transparent proxy manager for OpenWrt: it detects the router's own network layout at run time, so the same package works on a device it has never seen before.":
 		"xDivine-Ray, OpenWrt için bir şeffaf proxy yöneticisidir: yönlendiricinin ağ yapısını çalışma anında algılar, böylece aynı paket daha önce hiç görmediği bir cihazda da çalışır.",
+	"Version %s is installed on disk but %s is still running. Restart the service to finish: /etc/init.d/xwrt restart":
+		"Diskte %s kurulu ama hâlâ %s çalışıyor. Tamamlamak için servisi yeniden başlatın: /etc/init.d/xwrt restart",
 	"This installation":
 		"Bu kurulum",
 	"Proxy core":

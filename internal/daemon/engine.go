@@ -119,6 +119,10 @@ type Engine struct {
 	// When the connection table was last reported as nearly full.
 	conntrackWarnedAt time.Time
 
+	// The upstream link's resolvers, published by refreshEnvLocked and read
+	// without the lock. See bootResolver.
+	wanResolvers atomic.Pointer[[]string]
+
 	// The device's own firewall, cached. Its own lock, and not taken while this
 	// engine's is held: finding the answer runs a process, and every status poll
 	// would otherwise wait for one.
@@ -206,6 +210,19 @@ func (e *Engine) refreshEnvLocked() {
 		ov.WANDevice = d.Settings.WANDevice
 	}
 	e.env = netenv.Detect(ov)
+	e.publishResolvers(e.env)
+}
+
+// publishResolvers makes the upstream link's resolvers readable without the
+// engine lock, which bootResolver cannot take because the connect path is
+// already holding it when it asks. A copy, so a later detection replacing the
+// env cannot change a list somebody is already resolving against.
+func (e *Engine) publishResolvers(env *netenv.Env) {
+	var servers []string
+	if env != nil {
+		servers = append([]string(nil), env.WANResolvers...)
+	}
+	e.wanResolvers.Store(&servers)
 }
 
 // Status reports the current runtime state.
@@ -551,10 +568,14 @@ func (e *Engine) certDial() certpin.Dialer {
 // resolver allowed to answer is one the tunnel has not started yet. The
 // upstream link's own resolvers are the way out, and they are read from the
 // link at run time rather than written down anywhere. See internal/bootdns.
+// It takes no lock, and must not: the connect path calls this while holding
+// the engine lock, and a mutex taken twice on one goroutine is a stopped
+// daemon rather than a slow one. The resolvers are published to an atomic
+// snapshot by refreshEnvLocked instead, which is the only place they change.
 func (e *Engine) bootResolver() bootdns.Resolver {
 	var servers []string
-	if e.env != nil {
-		servers = e.env.WANResolvers
+	if v := e.wanResolvers.Load(); v != nil {
+		servers = *v
 	}
 	return bootdns.Resolver{Servers: servers}
 }

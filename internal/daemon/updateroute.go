@@ -33,8 +33,25 @@ func (e *Engine) dialByTunnel(ctx context.Context, network, addr string) (net.Co
 	if proxy := e.updateProxy(addr); proxy != "" {
 		return update.Via(proxy)(ctx, network, addr)
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, network, addr)
+	// Direct, but not through the system resolver.
+	//
+	// This is the path an update check takes while the tunnel is down, and on
+	// this hardware a tunnel that is down usually means a resolver that cannot
+	// answer: dnsmasq is pointed at the core's DNS port and the core is not
+	// listening. So the release page could not be resolved, and the one thing
+	// that could have replaced the broken version with a fixed one was broken
+	// by the same fault it would have fixed. A device in that state cannot
+	// update its way out of it — somebody has to carry a file to it.
+	// Detection may not have run yet — the update check at startup is the
+	// usual case, and the one that most needs the fallback. Env() refreshes
+	// under the engine lock, which is safe here and only here: nothing calls
+	// this dialler while that lock is held.
+	r := e.bootResolver()
+	if len(r.Servers) == 0 {
+		e.Env()
+		r = e.bootResolver()
+	}
+	return r.DialContext(ctx, network, addr)
 }
 
 // updateProxy returns the proxy to use for this destination, or "" to dial it

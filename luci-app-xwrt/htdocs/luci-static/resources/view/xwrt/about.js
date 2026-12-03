@@ -405,7 +405,19 @@ return view.extend({
 		var upd = data[1] || {};
 
 		var facts = [
-			[ _('Version'), status.version || '-' ],
+			[ _('Version'), upd.on_disk
+				// Two numbers, and the difference between them is the whole
+				// message: the file was replaced and the service is still
+				// running the one before it. Everything else on the device
+				// reports the running version, correctly, which is why this
+				// state reads as "the update did nothing".
+				? E('span', {}, [
+					E('span', {}, status.version || '-'),
+					E('div', { 'class': 'alert-message warning', 'style': 'margin-top:.5em' },
+						_('Version %s is installed on disk but %s is still running. Restart the service to finish: /etc/init.d/xwrt restart')
+							.format(upd.on_disk, status.version || '?'))
+				])
+				: (status.version || '-') ],
 			[ _('Proxy core'), status.core_version || '-' ],
 			[ _('Author'), 'Özgün Okan' ]
 		];

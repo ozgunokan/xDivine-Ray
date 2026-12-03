@@ -264,7 +264,16 @@ one timing out does not spend what the second needed, and IPv4 is preferred
 without IPv6-only servers being excluded. Nothing about the device's general
 DNS is changed; a different question is asked of a different resolver.
 
-Two things follow from it. The certificate button keeps working while the
+The update check goes the same way, and that one is not a convenience. A
+device in this state cannot update its way out of it: the release page could
+not be resolved either, so the one thing that could replace the broken version
+with a fixed one was broken by the fault it would have fixed. Somebody had to
+carry a file to the router. The About page now also shows the version on disk
+when it differs from the version running, because an install that replaces the
+binary without the service restarting onto it reads, from everywhere else on
+the device, as an update that did nothing.
+
+Two other things follow. The certificate button keeps working while the
 tunnel is refusing everything, which is the only time anybody presses it. And
 a failure that could not even look is no longer reported as a certificate that
 changed: a DNS timeout, a server that will not answer, and a pin that really

@@ -58,6 +58,13 @@ type UpdateInfo struct {
 	Installing bool   `json:"installing"`
 	LogPath    string `json:"log_path,omitempty"`
 
+	// OnDisk is the version of the binary at this daemon's own path, set only
+	// when it differs from the one running. That difference is an install that
+	// replaced the file without the service restarting onto it, and it is the
+	// most confusing state there is: everything reports the old version,
+	// correctly, right after an installer said it had finished. See ondisk.go.
+	OnDisk string `json:"on_disk,omitempty"`
+
 	// What a running install is doing, for the window that shows it. Stage is
 	// one of the Stage* names below; Target is the version being installed;
 	// Done and Total are the download in bytes, Total 0 when unknown.
@@ -118,6 +125,10 @@ func (e *Engine) Update() UpdateInfo {
 	defer e.updater.mu.Unlock()
 	info := e.updater.info
 	info.Current = Version
+	// Read every time rather than cached with the check: the file changes
+	// without anybody asking this daemon, and the window polling through an
+	// install is precisely who needs to see it change.
+	info.OnDisk = onDiskVersion()
 	info.Installing = e.updater.installing
 	if info.Installing {
 		info.LogPath = updateLog
@@ -139,7 +150,8 @@ func (e *Engine) CheckUpdate(ctx context.Context) UpdateInfo {
 		repo = model.DefaultUpdateRepo
 	}
 
-	info := UpdateInfo{Current: Version, CheckedAt: time.Now().Format(time.RFC3339)}
+	info := UpdateInfo{Current: Version, OnDisk: onDiskVersion(),
+		CheckedAt: time.Now().Format(time.RFC3339)}
 	rel, err := update.Latest(ctx, repo)
 	if err != nil {
 		info.CheckError = err.Error()
