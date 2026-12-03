@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"xwrt/internal/fault"
@@ -117,7 +118,53 @@ func Route(dial func(ctx context.Context, network, addr string) (net.Conn, error
 	route.mu.Lock()
 	route.dial = dial
 	route.mu.Unlock()
+
+	// Reading the route at dial time is only half of it: a request that finds an
+	// idle keep-alive connection in the pool never dials at all. So a connection
+	// opened straight out the line before the tunnel came up went on carrying
+	// update checks after it — and, the other way round, a connection to the
+	// core's SOCKS port outlived the core, and the next check was written into a
+	// socket whose far end had gone. A route change is exactly the moment every
+	// pooled connection becomes the wrong one.
+	//
+	// Closing the idle ones is not enough, and that was the first attempt. A
+	// response whose body has just been closed goes back to the pool from the
+	// transport's own goroutine, a moment later — so a Route that follows the
+	// close closes an empty pool, and the connection arrives in it afterwards and
+	// is reused. TestTheDefaultRouteIsTheOrdinaryOne failed exactly that way,
+	// every run, with the close in place. The pool itself is replaced instead:
+	// nothing that returns to the old one late is ever asked for again.
+	pool.swap()
 }
+
+// routed is the client's transport: a fresh pool for every route.
+//
+// A request in flight when the route changes finishes on the transport it
+// started on; only new requests see the new one. What drains back into the old
+// pool afterwards is closed by it once idle, and no request reaches it.
+type routed struct {
+	cur atomic.Pointer[http.Transport]
+}
+
+func newRouted() *routed {
+	r := &routed{}
+	r.cur.Store(transport())
+	return r
+}
+
+func (r *routed) RoundTrip(req *http.Request) (*http.Response, error) {
+	return r.cur.Load().RoundTrip(req)
+}
+
+// CloseIdleConnections is what http.Client.CloseIdleConnections looks for.
+func (r *routed) CloseIdleConnections() { r.cur.Load().CloseIdleConnections() }
+
+func (r *routed) swap() {
+	old := r.cur.Swap(transport())
+	old.CloseIdleConnections()
+}
+
+var pool = newRouted()
 
 func dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	route.mu.RLock()
@@ -131,9 +178,10 @@ func dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, network, addr)
 }
 
-// transport is shared by both clients below so that neither can be given a
-// route the other does not have. Its settings are the standard ones; only the
-// dial is this package's own.
+// transport builds the transport both clients below use, so that neither can be
+// given a route the other does not have. Each gets its own instance; what they
+// share is the dial. Its settings are the standard ones; only the dial is this
+// package's own.
 func transport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = dial
@@ -147,7 +195,7 @@ func transport() *http.Transport {
 // client is deliberately modest. Ten seconds to find out whether a release
 // exists is already generous on a link that is working, and a long timeout on
 // a link that is not just means the interface waits.
-var client = &http.Client{Timeout: 20 * time.Second, Transport: transport()}
+var client = &http.Client{Timeout: 20 * time.Second, Transport: pool}
 
 // checksumName is the file a release must carry for its bundles to be
 // installable. release.sh writes it.
