@@ -317,6 +317,36 @@ else
 fi
 rm -f "$WORK/bin/xwrt"
 
+# --- the old daemon is gone before anything is replaced --------------------------
+#
+# procd's stop returns at once and the daemon then takes as long as its teardown
+# takes. The installer used to give it one second. On a real router the
+# teardown took eighteen, the new version was started under the old one and
+# never ran, and the installer rolled back a release that had never been given
+# a chance — reporting, correctly as far as it could tell, that it had failed.
+#
+# The old daemon is played by `sleep` under the name procd gives the real one,
+# taking six seconds to go. The installer must still be waiting when it goes.
+#
+# What is compared is order, not duration: the binary on disk has to have been
+# written after the old daemon was gone. A duration would pass whatever the
+# installer did, since it waits for the new service afterwards anyway.
+cp "$(command -v sleep)" "$WORK/bin/xwrtd"
+( "$WORK/bin/xwrtd" 6; date +%s > "$WORK/old-gone" ) &
+slow_pid=$!
+sleep 1
+( cd "$PKG" && sh install.sh ) > "$WORK/slowstop.log" 2>&1
+wait "$slow_pid" 2>/dev/null
+gone=$(cat "$WORK/old-gone" 2>/dev/null || echo 0)
+written=$(stat -c %Y /usr/sbin/xwrt)
+if [ "$gone" -gt 0 ] && [ "$written" -ge "$gone" ]; then
+	ok "the binary was replaced only after the old daemon had exited"
+else
+	bad "the binary was replaced at $written with the old daemon still running " \
+		"until $gone — the new version would be started under the old one"
+fi
+rm -f "$WORK/bin/xwrtd" "$WORK/old-gone"
+
 # --- dependencies ------------------------------------------------------------
 #
 # The installer used to print a list of missing packages and leave the person

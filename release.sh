@@ -309,7 +309,35 @@ fi
 
 echo "==> stopping the service"
 /etc/init.d/xwrt stop 2>/dev/null || true
-sleep 1
+
+# And then wait for it to be gone, because `stop` does not. procd sends the
+# signal and returns; the daemon then tears down — firewall rules, DNS put back,
+# dnsmasq restarted and its answer checked — inside the thirty seconds the init
+# script gives it. This used to be `sleep 1`. On a DivineWRT router the teardown
+# took eighteen: the copy went in under a daemon still running, the start was
+# made while the old instance still held the service and its port, nothing new
+# ever ran, the ten-second wait below ran out, and the installer "restored" the
+# previous version over a new one that had never been given the chance. That
+# is, very probably, the updater that said it had installed and had not.
+#
+# procd starts the daemon as xwrtd, so that is the name waited for; an `xwrt`
+# client somebody happens to be running is not the service and is left alone.
+# Past the init script's own patience it is ended here, which is what procd
+# would have done anyway.
+i=0
+while pidof xwrtd >/dev/null 2>&1 && [ "$i" -lt 35 ]; do
+	[ "$i" = 0 ] && printf "    waiting for the old daemon to finish its teardown"
+	printf "."
+	sleep 1
+	i=$((i + 1))
+done
+[ "$i" -gt 0 ] && echo " ${i}s"
+if pidof xwrtd >/dev/null 2>&1; then
+	echo "    the old daemon is still running after ${i}s; ending it"
+	kill $(pidof xwrtd) 2>/dev/null || true
+	sleep 2
+	kill -9 $(pidof xwrtd) 2>/dev/null || true
+fi
 
 echo "==> copying files"
 # An existing configuration is kept across an upgrade: it holds the servers,
@@ -405,9 +433,21 @@ echo "==> starting xwrt"
 # and tells the operator their install did not take. It did; the installer was
 # just looking too early. This is the only thing that check gets wrong, and it
 # gets it wrong on every install.
+#
+# Thirty seconds rather than ten. A daemon that restores a connection at start
+# answers status only once the connect has finished — resolving the server, the
+# core started, its first probe — and over LTE that is not always inside ten.
+# Rolling back a version that was a few seconds from answering is the one
+# outcome here that is worse than waiting.
+#
+# Only an upgrade waits that long. A first install has nothing to restore and
+# answers at once, or has nothing configured and never will; either way thirty
+# seconds of dots would be thirty seconds of nothing.
+limit=10
+[ "$WAS_UP" = "1" ] && limit=30
 printf "    waiting for the service"
 i=0
-while [ "$i" -lt 10 ]; do
+while [ "$i" -lt "$limit" ]; do
 	if xwrt status >/dev/null 2>&1; then
 		echo " — up"
 		break
@@ -417,14 +457,14 @@ while [ "$i" -lt 10 ]; do
 	i=$((i + 1))
 done
 
-if [ "$i" -ge 10 ] && [ "$WAS_UP" = "0" ]; then
+if [ "$i" -ge "$limit" ] && [ "$WAS_UP" = "0" ]; then
 	# Nothing was running before either. That is an ordinary first install on a
 	# device with nothing configured yet, not a regression, and there is
 	# nothing to roll back to.
 	echo " — not answering yet"
 	echo "    (nothing was running before this install either; start it with:"
 	echo "     /etc/init.d/xwrt start)"
-elif [ "$i" -ge 10 ]; then
+elif [ "$i" -ge "$limit" ]; then
 	echo " — not answering"
 	# Put the previous binary back and start it. Whatever is wrong with the new
 	# one can be worked out from a device that is online; it cannot be worked
