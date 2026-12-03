@@ -430,7 +430,13 @@ func (s *Server) fetchCert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := certpin.Fetch(p.Address, p.Port, p.SNI, 10*time.Second)
+	// Through the engine's own resolver, not the device's. This runs at the
+	// one moment the device's resolver is least likely to work: the tunnel is
+	// refusing everything, and on this hardware the resolver usually points
+	// into the tunnel. The button that diagnoses that state has to keep
+	// working during it.
+	res, err := certpin.FetchWith(p.Address, p.Port, p.SNI, 10*time.Second,
+		s.engine.CertDial())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return

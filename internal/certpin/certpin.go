@@ -16,6 +16,7 @@
 package certpin
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -76,6 +77,26 @@ type Result struct {
 // whose certificate would not verify. The pin that comes out is what makes the
 // connection safe afterwards.
 func Fetch(host string, port int, sni string, timeout time.Duration) (*Result, error) {
+	return FetchWith(host, port, sni, timeout, nil)
+}
+
+// Dialer opens a connection to an address. FetchWith takes one so the fetch
+// can be made independent of the resolver this device is currently using.
+type Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// FetchWith is Fetch over a caller-supplied dialer.
+//
+// It exists because of when this is needed. Reading the certificate is what
+// somebody does *while the tunnel is refusing every connection* — and on a
+// router whose resolver points into the tunnel, that is exactly when a name
+// cannot be looked up. The one operation that diagnoses the failure was
+// unable to run during the failure: the fetch timed out resolving the server,
+// and the timeout was then reported as though the certificate were at fault.
+//
+// A nil dialer keeps the old behaviour, which is right for a caller that has
+// no better resolver to offer.
+func FetchWith(host string, port int, sni string, timeout time.Duration,
+	dial Dialer) (*Result, error) {
 	if host == "" {
 		return nil, fmt.Errorf("no server address")
 	}
@@ -87,16 +108,33 @@ func Fetch(host string, port int, sni string, timeout time.Duration) (*Result, e
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	if dial == nil {
+		var d net.Dialer
+		dial = d.DialContext
+	}
+	raw0, err := dial(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("reaching %s (sni %s): %w", addr, sni, err)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = raw0.SetDeadline(deadline)
+	}
+	conn := tls.Client(raw0, &tls.Config{
 		ServerName: sni,
 		// #nosec G402 -- pinning is the goal; see the package comment.
 		InsecureSkipVerify: true,
 		MinVersion:         tls.VersionTLS12,
 	})
-	if err != nil {
+	if err := conn.HandshakeContext(ctx); err != nil {
+		raw0.Close()
 		return nil, fmt.Errorf("TLS handshake with %s (sni %s): %w", addr, sni, err)
 	}
+	// The handshake is done; the rest is reading what it produced, and a
+	// deadline left on the connection would only be a way for that to fail.
+	_ = conn.SetDeadline(time.Time{})
 	defer conn.Close()
 
 	state := conn.ConnectionState()

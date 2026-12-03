@@ -10,7 +10,11 @@ import (
 	"xwrt/internal/fw"
 )
 
-func run(name string, args ...string) error {
+// run and output are variables so the DNS cleanup paths can be exercised
+// without a uci binary. They are the only way into the system from here, and
+// the rule they enforce — which dnsmasq entry may be removed — is one that has
+// to be right on a device nobody can log into to check.
+var run = func(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -31,7 +35,7 @@ func runQuiet(name string, args ...string) {
 
 // output runs a command and returns its stdout, for the cases where the
 // interesting part is what it prints rather than whether it succeeded.
-func output(name string, args ...string) (string, error) {
+var output = func(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).Output()
 	return string(out), err
 }

@@ -206,8 +206,27 @@ func Detect(ov Overrides) *Env {
 		e.WANDevice = ov.WANDevice
 	}
 
-	e.LANDevices = dedupe(e.LANDevices)
-	e.LANCIDRs = dedupe(e.LANCIDRs)
+	e.classify()
+
+	// --- the rule classify() applies ------------------------------------
+	//
+	// The upstream device is never a LAN device, whatever it is called and
+	// whichever pass decided it.
+	//
+	// This has to run here, after everything that can name the upstream: ubus
+	// classifies interface by interface and may meet the LTE one before it
+	// knows it is upstream, the routing table can correct it afterwards, and
+	// an override can change it again. Each of those left the earlier answer
+	// in place.
+	//
+	// It showed up on an LTE router using QMAP, where the data interface is
+	// l3_device qmimux0 under a UCI name that looks nothing like "wan". ubus
+	// listed it as up and addressed, nothing matched it as upstream by name,
+	// so it was filed as a client network: lan_devices held br-lan *and*
+	// qmimux0, and the carrier's own address range was added to the LAN
+	// ranges. Capture rules then matched the upstream device, and the
+	// addresses the tunnel has to reach were in the list of addresses never to
+	// capture.
 
 	// ubus is the good answer and the file is the fallback: a modem managed
 	// outside netifd, or a proto ubus reports thinly, still writes its
@@ -339,7 +358,61 @@ func (e *Env) fromUbus(d *ubusDumpResult) {
 func isWANName(name string) bool {
 	n := strings.ToLower(name)
 	return n == "wan" || n == "wan6" || strings.HasPrefix(n, "wan") ||
-		strings.HasPrefix(n, "wwan") || n == "modem" || n == "usb0"
+		strings.HasPrefix(n, "wwan") || n == "modem" || n == "usb0" ||
+		// QMAP, which is how a QMI modem carries several sessions over one
+		// USB endpoint. The data interface is qmimux0, qmimux1, … and the UCI
+		// name above it is whatever the modem package chose, so the device
+		// name is the only reliable part.
+		strings.HasPrefix(n, "qmimux") || strings.HasPrefix(n, "rmnet")
+}
+
+// classify settles the LAN/WAN split once everything that can name the
+// upstream has had its say.
+//
+// It is one function rather than two steps inline because the order is the
+// whole correctness of it: ubus, then the routing table, then any override,
+// and only then the split. Called anywhere earlier it would be undone by
+// whatever named the upstream next.
+func (e *Env) classify() {
+	e.LANDevices = dedupe(e.LANDevices)
+	e.LANCIDRs = dedupe(e.LANCIDRs)
+	e.dropWANFromLAN()
+}
+
+// dropWANFromLAN removes the upstream device, and the addresses that belong to
+// it, from the LAN lists.
+//
+// Only the upstream device's own ranges are dropped, not every range that
+// happens to look like a carrier's: a LAN really can be addressed out of
+// anything, and deciding by address rather than by device would quietly
+// unmanage somebody's network.
+func (e *Env) dropWANFromLAN() {
+	// No guard for an unknown upstream: with WANDevice empty, no real device
+	// equals it and it owns no ranges, so both loops below already leave
+	// everything alone. A guard saying so would be a line no test could tell
+	// the removal of.
+	devs := make([]string, 0, len(e.LANDevices))
+	for _, d := range e.LANDevices {
+		if d != e.WANDevice {
+			devs = append(devs, d)
+		}
+	}
+	e.LANDevices = devs
+
+	wan := map[string]bool{}
+	for _, c := range deviceCIDRs(e.WANDevice) {
+		wan[c] = true
+	}
+	if len(wan) == 0 {
+		return
+	}
+	cidrs := make([]string, 0, len(e.LANCIDRs))
+	for _, c := range e.LANCIDRs {
+		if !wan[c] {
+			cidrs = append(cidrs, c)
+		}
+	}
+	e.LANCIDRs = cidrs
 }
 
 // defaultRoute reads the IPv4 default route straight from the kernel, which
@@ -530,7 +603,12 @@ func haveBinary(name string) bool {
 	return err == nil
 }
 
-func run(name string, args ...string) (string, error) {
+// run is a variable so a test can answer as the device would. Detection reads
+// the machine it is on, which makes most of this package untestable from the
+// outside — and the ordering bug that put the upstream device in the LAN list
+// lived exactly there, in Detect's own sequence, where a test of the parts
+// could not see it.
+var run = func(name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	out, err := cmd.Output()
 	if err != nil {

@@ -116,31 +116,71 @@ func TestTunnelHintNamesTheRightPackage(t *testing.T) {
 	}
 }
 
-// The hint after "nothing passes through the tunnel" has one job: name the
-// pinned certificate first. Everything else about a pin-mismatched connection
-// looks healthy — the core starts, the port listens, the rules apply — so a
-// hint that lists generic causes sends the reader everywhere but here.
-func TestNoDataHintNamesThePinFirst(t *testing.T) {
-	hintFor := func(p *model.Profile, g *model.Group) *stepError {
-		return noDataHint(fail(model.StepCore, "core.no_data", errors.New("timeout")), p, g)
+// The hint after "nothing passes through the tunnel" must say what was
+// observed, not what is most often true.
+//
+// It used to name the pinned certificate whenever one was set, on the grounds
+// that a renewed certificate breaks a pin while everything else still looks
+// healthy. That reasoning is sound and the rule built on it was still wrong,
+// because the same silence is produced by a name that will not resolve, a
+// server that is not answering, and a credential the far end stopped
+// accepting. On a router whose resolver points into the tunnel, a failed
+// connect breaks the lookup too — so "could not even look" was the ordinary
+// outcome and "the certificate changed" was the ordinary answer to it. Two
+// hours went into a certificate that had never changed.
+func TestNoDataHintSaysWhatWasObserved(t *testing.T) {
+	hintFor := func(p *model.Profile, g *model.Group, l *pinLook) *stepError {
+		return noDataHint(fail(model.StepCore, "core.no_data", errors.New("timeout")), p, g, l)
 	}
+	pinned := &model.Profile{ID: "p1", PinnedCert: "aa"}
 
-	pinned := hintFor(&model.Profile{ID: "p1", PinnedCert: "aa"}, nil)
-	if !strings.Contains(pinned.hint, "pins") || !strings.Contains(pinned.hint, "fetch-cert p1") {
-		t.Errorf("a pinned profile's hint does not name the pin or the fix: %q", pinned.hint)
+	// A handshake happened and the fingerprint really differs.
+	changed := hintFor(pinned, nil, &pinLook{Changed: true, Previous: "aa"})
+	if !strings.Contains(changed.hint, "pins") || !strings.Contains(changed.hint, "fetch-cert p1") {
+		t.Errorf("a confirmed pin change does not name the pin or the fix: %q", changed.hint)
 	}
 	// The profile id travels as an argument, not baked into the sentence, or
 	// the translated hint would name no profile at all.
-	if pinned.hintCode != "hint.pinned_cert" || len(pinned.hintArgs) != 1 ||
-		pinned.hintArgs[0] != "p1" {
-		t.Errorf("the pin hint does not carry the profile id for translation: %+v", pinned)
+	if changed.hintCode != "hint.pinned_cert" || len(changed.hintArgs) != 1 ||
+		changed.hintArgs[0] != "p1" {
+		t.Errorf("the pin hint does not carry the profile id for translation: %+v", changed)
 	}
 
-	if h := hintFor(&model.Profile{ID: "p2"}, nil); strings.Contains(h.hint, "pins") {
+	// The name never became an address. This is the case that was being
+	// misreported, and the one with a completely different fix.
+	unresolved := hintFor(pinned, nil, &pinLook{Unreachable: true, Unresolved: true,
+		Err: errors.New("i/o timeout")})
+	if unresolved.hintCode != "hint.server_unresolved" {
+		t.Errorf("a name that would not resolve is reported as %q", unresolved.hintCode)
+	}
+	if strings.Contains(unresolved.hint, "pins the server's certificate") {
+		t.Errorf("a DNS failure is still being blamed on the certificate: %q", unresolved.hint)
+	}
+
+	// Resolved, but nothing answered.
+	unreachable := hintFor(pinned, nil, &pinLook{Unreachable: true,
+		Err: errors.New("connection refused")})
+	if unreachable.hintCode != "hint.server_unreachable" {
+		t.Errorf("an unreachable server is reported as %q", unreachable.hintCode)
+	}
+	if strings.Contains(unreachable.hint, "pins the server's certificate") {
+		t.Errorf("an unreachable server is still being blamed on the certificate: %q",
+			unreachable.hint)
+	}
+
+	// Looked, and the certificate is the one pinned. Then the pin is the one
+	// thing that has been ruled out, and saying it is the problem is worse
+	// than saying nothing.
+	same := hintFor(pinned, nil, &pinLook{Changed: false})
+	if same.hintCode == "hint.pinned_cert" {
+		t.Error("the certificate matched and the hint still blames the pin")
+	}
+
+	if h := hintFor(&model.Profile{ID: "p2"}, nil, nil); strings.Contains(h.hint, "pins") {
 		t.Errorf("a profile with no pin should not be told about pins: %q", h.hint)
 	}
 
-	if h := hintFor(nil, &model.Group{ID: "g1"}); !strings.Contains(h.hint, "member") {
+	if h := hintFor(nil, &model.Group{ID: "g1"}, nil); !strings.Contains(h.hint, "member") {
 		t.Errorf("a group's hint should talk about its members: %q", h.hint)
 	}
 }

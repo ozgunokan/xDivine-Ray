@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"xwrt/internal/bootdns"
+	"xwrt/internal/certpin"
 	"xwrt/internal/fw"
 	"xwrt/internal/mode"
 	"xwrt/internal/model"
@@ -502,47 +504,59 @@ func (e *Engine) connectLockedOnce(targetID string, retry bool) error {
 // A failure here is not a connect failure: the hostname stays in the config and
 // the core resolves it the way it always did.
 func (e *Engine) resolveServer(host string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
+	ips, err := e.bootResolver().LookupIP(ctx, host)
+	if err != nil || len(ips) == 0 {
 		e.Log.Warnf("could not resolve %s (%v); the core will look it up itself, "+
 			"once per connection, which is slower and less predictable", host, err)
 		return ""
 	}
 
-	// IPv4 wins when the name has both. A half-broken IPv6 path to the server
-	// is a common way for every connection to pause before falling back, and
-	// this is the one address where being conservative costs nothing: if the
-	// name has no IPv4 at all, the v6 address is used.
-	var v4, v6 string
-	for _, a := range addrs {
-		if a.IP.To4() != nil {
-			if v4 == "" {
-				v4 = a.IP.String()
-			}
-			continue
-		}
-		if v6 == "" {
-			v6 = a.IP.String()
-		}
-	}
-	pick := v4
-	if pick == "" && v6 != "" {
-		pick = v6
-	}
+	// IPv4 first, which bootdns has already arranged. A half-broken IPv6 path
+	// to the server is a common way for every connection to pause before
+	// falling back, and this is the one address where being conservative costs
+	// nothing: a name with no IPv4 at all still gets its v6 address used.
+	pick := bootdns.First(ips)
 	if pick == "" {
 		return ""
 	}
 
-	if len(addrs) > 1 {
+	if len(ips) > 1 {
 		e.Log.Infof("%s resolved to %s (%d addresses); using it for this session",
-			host, pick, len(addrs))
+			host, pick, len(ips))
 	} else {
 		e.Log.Infof("%s resolved to %s; using it for this session", host, pick)
 	}
 	return pick
+}
+
+// certDial dials the server for a certificate read, resolving its name the
+// same way a connect does rather than through whatever the device's resolver
+// currently points at. See internal/bootdns.
+func (e *Engine) CertDial() certpin.Dialer { return e.certDial() }
+
+func (e *Engine) certDial() certpin.Dialer {
+	r := e.bootResolver()
+	return r.DialContext
+}
+
+// bootResolver resolves the server's name without going through the resolver
+// this daemon may itself have pointed at the tunnel.
+//
+// The device's own DNS is usually `server=127.0.0.1#15353` with `noresolv` —
+// correct while the tunnel is up, and a deadlock before it: the name that has
+// to resolve for the tunnel to start is the tunnel's server, and the only
+// resolver allowed to answer is one the tunnel has not started yet. The
+// upstream link's own resolvers are the way out, and they are read from the
+// link at run time rather than written down anywhere. See internal/bootdns.
+func (e *Engine) bootResolver() bootdns.Resolver {
+	var servers []string
+	if e.env != nil {
+		servers = e.env.WANResolvers
+	}
+	return bootdns.Resolver{Servers: servers}
 }
 
 func (e *Engine) startLocked(p *model.Profile, g *model.Group, members []model.Profile, rules []model.Rule, s *model.Settings) error {
@@ -713,7 +727,8 @@ func (e *Engine) startLocked(p *model.Profile, g *model.Group, members []model.P
 		// problem, and if it is, everything worth knowing about the new
 		// certificate goes into the record instead of into an instruction to
 		// go and find it.
-		if look := inspectPin(p, 8*time.Second); look != nil {
+		look := inspectPin(p, 8*time.Second, e.certDial())
+		if look != nil {
 			out := pinOutcomeFor(p, look)
 			f = f.withDetail(out.Detail)
 			if out.Accept {
@@ -726,7 +741,7 @@ func (e *Engine) startLocked(p *model.Profile, g *model.Group, members []model.P
 				}
 			}
 		}
-		return noDataHint(f, p, g)
+		return noDataHint(f, p, g, look)
 	}
 	e.Log.Step(model.StepCore).Infof("tunnel carries data")
 
@@ -1785,14 +1800,27 @@ func pidsWithArg(needle string) []int {
 
 // noDataHint says where to look when the core runs but nothing comes back.
 //
-// The order is the order of likelihood, and the first line is the one that
-// costs an evening when it is missing: a pinned certificate is checked on
-// every connection and a server that renews its certificate breaks the pin
-// without changing anything else about itself. Nothing else in the system
-// looks different — the core starts, the port listens, the rules apply — so
-// without this sentence the search starts everywhere except here.
-func noDataHint(f *stepError, p *model.Profile, g *model.Group) *stepError {
-	if p != nil && p.PinnedCert != "" {
+// It takes the look rather than guessing from the profile, and that is the
+// whole point of it. A pinned certificate is checked on every connection and a
+// server that renews breaks the pin without changing anything else, so "this
+// profile pins a certificate" used to be reason enough to say so. It is not.
+// The same silence comes from a name that will not resolve, from a server that
+// is not answering, and from a password the far end stopped accepting — and on
+// a router whose resolver points into the tunnel, a failed connect makes the
+// lookup fail too, so the certificate guess was not merely possible, it was
+// the usual outcome. Somebody spent two hours on a certificate that had never
+// changed.
+//
+// So the pin is named only when a handshake actually happened and the
+// fingerprint actually differs. Everything else gets the hint for what was
+// really observed.
+func noDataHint(f *stepError, p *model.Profile, g *model.Group, l *pinLook) *stepError {
+	switch {
+	case l != nil && l.Unresolved:
+		return f.withHint("hint.server_unresolved")
+	case l != nil && l.Unreachable:
+		return f.withHint("hint.server_unreachable")
+	case l != nil && l.Changed:
 		return f.withHint("hint.pinned_cert", p.ID)
 	}
 	if g != nil {

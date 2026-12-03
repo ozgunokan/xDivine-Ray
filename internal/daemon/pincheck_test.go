@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"xwrt/internal/bootdns"
 	"xwrt/internal/certpin"
 	"xwrt/internal/model"
 	"xwrt/internal/ucicfg"
@@ -50,7 +51,7 @@ func pinnedProfile(host string, port int, pin string) *model.Profile {
 func TestAnUnchangedCertificateIsReportedAsUnchanged(t *testing.T) {
 	host, port, pin := tlsEndpoint(t)
 
-	look := inspectPin(pinnedProfile(host, port, pin), 5*time.Second)
+	look := inspectPin(pinnedProfile(host, port, pin), 5*time.Second, nil)
 
 	if look == nil {
 		t.Fatal("nothing was looked at")
@@ -67,7 +68,7 @@ func TestAChangedCertificateIsDescribedInFull(t *testing.T) {
 	host, port, _ := tlsEndpoint(t)
 	const stale = "0000000000000000000000000000000000000000000000000000000000000000"
 
-	look := inspectPin(pinnedProfile(host, port, stale), 5*time.Second)
+	look := inspectPin(pinnedProfile(host, port, stale), 5*time.Second, nil)
 	if look == nil || !look.Changed {
 		t.Fatal("a different certificate was not noticed")
 	}
@@ -85,7 +86,7 @@ func TestAChangedCertificateIsDescribedInFull(t *testing.T) {
 func TestNothingIsLookedAtWithoutAPin(t *testing.T) {
 	host, port, _ := tlsEndpoint(t)
 	p := pinnedProfile(host, port, "")
-	if inspectPin(p, 5*time.Second) != nil {
+	if inspectPin(p, 5*time.Second, nil) != nil {
 		t.Error("looked at a profile that pins nothing")
 	}
 }
@@ -94,18 +95,81 @@ func TestNothingIsLookedAtWithoutTLS(t *testing.T) {
 	host, port, pin := tlsEndpoint(t)
 	p := pinnedProfile(host, port, pin)
 	p.Security = "none"
-	if inspectPin(p, 5*time.Second) != nil {
+	if inspectPin(p, 5*time.Second, nil) != nil {
 		t.Error("looked for a certificate on a connection that has none")
 	}
 }
 
-// A handshake that fails is its own answer and belongs to the failure already
-// being reported. Replacing that failure with "could not read the certificate"
-// would bury the real one.
-func TestAServerThatCannotBeReachedIsNotAnAnswer(t *testing.T) {
+// A server that cannot be reached is a finding of its own, and the single
+// most important one this file produces.
+//
+// It used to return nothing, which left the caller unable to tell "looked, and
+// the certificate is fine" from "could not look at all" — so the caller fell
+// back to blaming the pin because a pin was set. That is not an edge case on
+// this hardware: the device's resolver is usually pointed into the tunnel, so
+// a tunnel that is down takes DNS with it and every failed connect produces
+// exactly this state. The usual outcome got the wrong answer.
+func TestAServerThatCannotBeReachedIsItsOwnFinding(t *testing.T) {
 	p := pinnedProfile("127.0.0.1", 1, "0000")
-	if inspectPin(p, 200*time.Millisecond) != nil {
-		t.Error("an unreachable server produced a finding")
+
+	look := inspectPin(p, 200*time.Millisecond, nil)
+	if look == nil {
+		t.Fatal("an unreachable server produced no finding at all")
+	}
+	if !look.Unreachable {
+		t.Fatal("an unreachable server was not marked unreachable")
+	}
+	if look.Changed {
+		t.Fatal("a certificate that was never seen was called changed")
+	}
+	// And the record has to say so, because the whole failure it appears in
+	// is about to be read by somebody who already suspects the certificate.
+	if d := look.describe(); !strings.Contains(d, "nothing here says the pin is wrong") {
+		t.Errorf("the record does not rule the pin out:\n%s", d)
+	}
+}
+
+// A name that never became an address is narrower still, and sends somebody
+// somewhere else entirely: to the resolver, not to the server.
+func TestANameThatWillNotResolveIsSaidToBeDNS(t *testing.T) {
+	p := pinnedProfile("no-such-host.invalid", 443, "0000")
+	// A resolver with no servers and the system one left out cannot answer,
+	// which is the shape of the deadlock without needing one.
+	r := bootdns.Resolver{SkipSystem: true, Budget: 50 * time.Millisecond}
+
+	look := inspectPin(p, 2*time.Second, r.DialContext)
+	if look == nil || !look.Unreachable {
+		t.Fatalf("an unresolvable name produced %+v", look)
+	}
+	if !look.Unresolved {
+		t.Fatal("an unresolvable name was not distinguished from an unreachable server")
+	}
+	if d := look.describe(); !strings.Contains(d, "could not be resolved") {
+		t.Errorf("the record does not name DNS:\n%s", d)
+	}
+}
+
+// Neither one may be accepted as a new pin. A profile set to follow
+// certificate changes must not be moved onto a new pin by something that can
+// merely make the real server unreachable.
+func TestNothingSeenIsNeverAccepted(t *testing.T) {
+	p := pinnedProfile("127.0.0.1", 1, "0000")
+	p.PinAuto = true
+
+	look := inspectPin(p, 200*time.Millisecond, nil)
+	if out := pinOutcomeFor(p, look); out.Accept {
+		t.Fatal("a pin was accepted from a look that never happened")
+	}
+
+	// And belt as well as braces: a look marked unreachable is refused on
+	// that ground alone, not merely because nothing set Changed. The two
+	// flags are set in the same place today, and the day they are not is the
+	// day this matters — an attacker who can make the real server
+	// unreachable must not thereby be able to install a pin.
+	forced := &pinLook{Unreachable: true, Changed: true, Previous: "0000",
+		Found: &certpin.Result{Pin: "beef"}}
+	if out := pinOutcomeFor(p, forced); out.Accept {
+		t.Fatal("a certificate that was never seen was accepted as a new pin")
 	}
 }
 
@@ -133,7 +197,7 @@ func TestAcceptingANewPinStoresIt(t *testing.T) {
 	p.PinAuto = true
 	e, store := engineWithProfile(t, p)
 
-	look := inspectPin(p, 5*time.Second)
+	look := inspectPin(p, 5*time.Second, nil)
 	if look == nil || !look.Changed {
 		t.Fatal("nothing to accept")
 	}
@@ -166,7 +230,7 @@ func TestAcceptingANewPinSaysSoInTheLog(t *testing.T) {
 	p.PinAuto = true
 	e, _ := engineWithProfile(t, p)
 
-	look := inspectPin(p, 5*time.Second)
+	look := inspectPin(p, 5*time.Second, nil)
 	if err := e.acceptNewPin(p, look); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +263,7 @@ func TestAnUnchangedCertificateIsNotAccepted(t *testing.T) {
 	p.PinAuto = true
 	e, _ := engineWithProfile(t, p)
 
-	look := inspectPin(p, 5*time.Second)
+	look := inspectPin(p, 5*time.Second, nil)
 	if err := e.acceptNewPin(p, look); err != nil {
 		t.Fatal(err)
 	}

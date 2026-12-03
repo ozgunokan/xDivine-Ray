@@ -33,6 +33,12 @@ const dnsmasqConfName = "xwrt.conf"
 // the one piece of information needed to put the device back as it was.
 const uciStatePath = "/etc/xwrt-dns.state"
 
+// uciStateFile is the path actually read and written. A variable only so a
+// test can point it somewhere harmless: the two paths through revertUCI differ
+// on whether this file exists, and a test that cannot control that can only
+// exercise one of them.
+var uciStateFile = uciStatePath
+
 // DNS steers client name resolution through the core.
 type DNS struct {
 	Settings *model.Settings
@@ -265,7 +271,7 @@ func (d *DNS) applyUCI() error {
 	if had {
 		state = "noresolv=" + prev + "\n"
 	}
-	if err := os.WriteFile(uciStatePath, []byte(state), 0o644); err != nil {
+	if err := os.WriteFile(uciStateFile, []byte(state), 0o644); err != nil {
 		return fmt.Errorf("record the current dnsmasq configuration: %w", err)
 	}
 	d.viaUCI = true
@@ -505,9 +511,24 @@ func (d *DNS) Revert() error {
 // anything. The state file is what says an edit happened at all, so a daemon
 // that was killed still cleans up after itself on the next start.
 func (d *DNS) revertUCI() (bool, error) {
-	raw, err := os.ReadFile(uciStatePath)
+	raw, err := os.ReadFile(uciStateFile)
 	if err != nil {
-		return false, nil
+		// No state file, so this daemon did not make the edit — but somebody
+		// did, and it may still be pointing the whole network at a port this
+		// daemon owns and is not listening on.
+		//
+		// That is not a hypothesis. A device was restored from a backup whose
+		// dhcp configuration already carried `server=127.0.0.1#15353` and
+		// `noresolv`, with no state file to go with it, and came up with every
+		// lookup on the box going to a core that had not started. Nothing on
+		// the device could resolve anything, including the name of the server
+		// the tunnel needed, so the tunnel could not start and clear it. The
+		// loop had no way out from inside.
+		//
+		// Removing it is safe in a way that leaving it is not: the line names
+		// this daemon's own port, so it is either ours to remove or it is
+		// somebody pointing their DNS at a port we are about to bind.
+		return d.dropStaleUpstream()
 	}
 
 	// The entry is removed by value, so an operator's own server lines are left
@@ -526,10 +547,58 @@ func (d *DNS) revertUCI() (bool, error) {
 	if err := run("uci", "commit", "dhcp"); err != nil {
 		firstErr = fmt.Errorf("restore the dnsmasq configuration: %w", err)
 	}
-	if err := os.Remove(uciStatePath); err != nil && !os.IsNotExist(err) && firstErr == nil {
+	if err := os.Remove(uciStateFile); err != nil && !os.IsNotExist(err) && firstErr == nil {
 		firstErr = err
 	}
 	return true, firstErr
+}
+
+// dropStaleUpstream removes a dnsmasq entry pointing at this daemon's DNS port
+// when no state file explains it, and reports whether anything changed.
+//
+// Only that one value is touched: `uci del_list` removes by value, so an
+// operator's own upstreams are left alone however many there are. noresolv is
+// deliberately not restored here — without a state file there is nothing that
+// says what it was, and guessing at it would be changing a setting nobody
+// recorded. It is cleared only when it would otherwise leave dnsmasq with no
+// upstream at all, which is the state that takes the network down.
+func (d *DNS) dropStaleUpstream() (bool, error) {
+	ours := d.upstream()
+	servers := uciList("dhcp.@dnsmasq[0].server")
+	found := false
+	rest := 0
+	for _, srv := range servers {
+		if srv == ours {
+			found = true
+			continue
+		}
+		rest++
+	}
+	if !found {
+		return false, nil
+	}
+
+	_ = run("uci", "del_list", "dhcp.@dnsmasq[0].server="+ours)
+	// With nothing else to ask, noresolv would leave dnsmasq with no upstream
+	// at all — which is the outage, not a setting worth preserving.
+	if rest == 0 {
+		if v, ok := uciGet("dhcp.@dnsmasq[0].noresolv"); ok && v != "0" {
+			_ = run("uci", "-q", "delete", "dhcp.@dnsmasq[0].noresolv")
+		}
+	}
+	if err := run("uci", "commit", "dhcp"); err != nil {
+		return true, fmt.Errorf("remove a stale resolver entry: %w", err)
+	}
+	return true, nil
+}
+
+// uciList reads a list option as its values.
+func uciList(path string) []string {
+	out, err := output("uci", "-q", "get", path)
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(strings.TrimSpace(out))
 }
 
 // confDirForRevert resolves the directory again when Revert runs on a DNS

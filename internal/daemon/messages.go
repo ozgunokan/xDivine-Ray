@@ -111,9 +111,11 @@ var hints = map[string]string{
 
 	// The pinned-certificate hint is the one that costs an evening when it is
 	// missing: nothing else about this failure looks different from any other.
-	"hint.pinned_cert":       "this profile pins the server's certificate and the server is presenting a different one, so every connection is refused. Run `xwrt fetch-cert %s` to see what it is presenting now: it will show the issuer and the validity dates and change nothing. If the certificate is only valid for hours, the server reissues it constantly and pinning is the wrong arrangement — give the server a name and a certificate issued for it. If it is a renewal you recognise, repeat with -replace",
-	"hint.group_no_data":     "no member of this group could carry data; check that the accounts are still valid and the servers are up",
-	"hint.check_credentials": "check that the credentials are still valid and the server is up; the core's own last lines above usually name the reason",
+	"hint.server_unresolved":  "the server's name could not be turned into an address, so nothing could connect to it. This is the usual shape of a device whose own resolver points into the tunnel: dnsmasq is set to `server=127.0.0.1#15353` with `noresolv`, the core is not listening yet, and the name that has to resolve before the tunnel can start is the tunnel's own server. Check `nslookup <server name>` on the device, and that the upstream link has handed it resolvers (`xwrt env` shows them under wan_resolvers). Nothing here says the certificate is wrong",
+	"hint.server_unreachable": "the server's address was found but it did not complete a connection, so nothing here says the certificate or the credentials are wrong. Check that the upstream link is up, that the port is right, and that the address is not being blocked. A name that resolves only to an IPv6 address on a line with no IPv6 looks exactly like this",
+	"hint.pinned_cert":        "this profile pins the server's certificate and the server is presenting a different one, so every connection is refused. Run `xwrt fetch-cert %s` to see what it is presenting now: it will show the issuer and the validity dates and change nothing. If the certificate is only valid for hours, the server reissues it constantly and pinning is the wrong arrangement — give the server a name and a certificate issued for it. If it is a renewal you recognise, repeat with -replace",
+	"hint.group_no_data":      "no member of this group could carry data; check that the accounts are still valid and the servers are up",
+	"hint.check_credentials":  "check that the credentials are still valid and the server is up; the core's own last lines above usually name the reason",
 
 	// Deliberately not just "install kmod-tun". That sentence is actionable on
 	// OpenWrt and nowhere else, and the failure itself now says which of the

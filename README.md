@@ -246,6 +246,39 @@ disguise — a Go handshake is uncommon on a home line and easier to pick out of
 traffic than a Chrome one. Choose it for what the CPU can do, not for what an
 observer can see.
 
+### The lookup that cannot wait for the tunnel
+
+A router running this daemon usually points its own resolver at the core —
+dnsmasq gets `server=127.0.0.1#15353` and `noresolv`, so every lookup on the
+box goes through the tunnel. That is right while the tunnel is up and a
+deadlock the moment it is not: the name that has to resolve before the tunnel
+can start is the tunnel's own server, the core is not listening yet, and
+dnsmasq has been told to ask nobody else.
+
+So the server's name, and the server's certificate, are resolved through
+`internal/bootdns` instead. It asks the system resolver first — when that
+works it is the right answer and it is the operator's own policy — and only
+then the resolvers the upstream link itself handed this device, read at run
+time and never written into the source. Each gets its own budget, so the first
+one timing out does not spend what the second needed, and IPv4 is preferred
+without IPv6-only servers being excluded. Nothing about the device's general
+DNS is changed; a different question is asked of a different resolver.
+
+Two things follow from it. The certificate button keeps working while the
+tunnel is refusing everything, which is the only time anybody presses it. And
+a failure that could not even look is no longer reported as a certificate that
+changed: a DNS timeout, a server that will not answer, and a pin that really
+differs are three different findings with three different hints, because they
+send you to three different places. The version before this one would say the
+certificate had changed whenever a pin was set and the tunnel carried nothing —
+which, on a device whose resolver points into the tunnel, is what every failure
+looks like.
+
+A dnsmasq entry naming this daemon's DNS port is also removed at startup even
+when no state file explains it. A configuration restored from a backup brings
+the setting without the record of it, and the device then comes up with the
+whole LAN pointed at a port nothing is listening on.
+
 ### Servers that skipped certificate verification
 
 Recent Xray builds removed `allowInsecure`, and a share link carrying

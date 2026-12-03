@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"time"
+
+	"xwrt/internal/bootdns"
 
 	"xwrt/internal/certpin"
 	"xwrt/internal/model"
@@ -34,6 +37,18 @@ type pinLook struct {
 	Previous string
 	Found    *certpin.Result
 	Nature   certpin.Nature
+
+	// Unreachable says the certificate could not be read at all, and Err says
+	// why. This is not a detail: a look that could not happen used to be
+	// indistinguishable from a look that found nothing wrong, and the caller
+	// then fell back to blaming the pin because a pin was set. On a device
+	// whose resolver points into the tunnel that is the *normal* outcome of a
+	// failed connect, so the wrong answer was the usual answer.
+	Unreachable bool
+	// Unresolved narrows it further: the name never became an address. That
+	// sends somebody to DNS rather than to the server.
+	Unresolved bool
+	Err        error
 }
 
 // inspectPin reads the certificate the server is presenting now.
@@ -41,13 +56,22 @@ type pinLook struct {
 // It returns nil when there is nothing to compare — no pin, no TLS, or the
 // handshake itself failed, which is its own answer and belongs to the failure
 // that is already being reported rather than replacing it.
-func inspectPin(p *model.Profile, timeout time.Duration) *pinLook {
+func inspectPin(p *model.Profile, timeout time.Duration, dial certpin.Dialer) *pinLook {
 	if p == nil || p.PinnedCert == "" || p.Security != "tls" {
 		return nil
 	}
-	res, err := certpin.Fetch(p.Address, p.Port, p.SNI, timeout)
+	res, err := certpin.FetchWith(p.Address, p.Port, p.SNI, timeout, dial)
 	if err != nil || res == nil {
-		return nil
+		if err == nil {
+			err = errors.New("the server presented nothing to compare")
+		}
+		var re *bootdns.ResolveError
+		return &pinLook{
+			Previous:    p.PinnedCert,
+			Unreachable: true,
+			Unresolved:  errors.As(err, &re),
+			Err:         err,
+		}
 	}
 	return &pinLook{
 		Changed:  res.Pin != p.PinnedCert,
@@ -61,6 +85,24 @@ func inspectPin(p *model.Profile, timeout time.Duration) *pinLook {
 func (l *pinLook) describe() string {
 	if l == nil {
 		return ""
+	}
+	if l.Unreachable {
+		// Said plainly, because the thing it rules out is the thing everybody
+		// assumes: nothing here shows the certificate is wrong. It could not
+		// be looked at.
+		what := "the server could not be reached, so the certificate was not " +
+			"compared and nothing here says the pin is wrong"
+		if l.Unresolved {
+			what = "the server's name could not be resolved, so the certificate " +
+				"was not compared and nothing here says the pin is wrong"
+		}
+		// Err is checked rather than trusted: this runs inside the failure
+		// path, and a nil dereference here would replace the failure being
+		// reported with a crash.
+		if l.Err != nil {
+			return what + ": " + l.Err.Error()
+		}
+		return what
 	}
 	if !l.Changed {
 		// Worth saying out loud. A pinned profile that fails to pass data is
@@ -154,6 +196,13 @@ func pinOutcomeFor(p *model.Profile, l *pinLook) pinOutcome {
 		return pinOutcome{}
 	}
 	out := pinOutcome{Detail: l.describe()}
+	if l.Unreachable {
+		// Nothing was seen, so there is nothing to accept. Accepting on the
+		// strength of a failed look would mean a profile set to follow
+		// certificate changes could be pushed onto a new pin by anything that
+		// can make the real server unreachable.
+		return out
+	}
 	// Three conditions and all three are load-bearing. Changed, or there is
 	// nothing to accept. PinAuto, or nobody asked for this. CanAutoPin, or the
 	// profile could have verified the certificate properly and accepting it
