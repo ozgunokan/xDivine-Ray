@@ -172,6 +172,7 @@ func New(store *ucicfg.Store, uci *ucicfg.UCI, log *LogRing) *Engine {
 	// The updater fetches through the tunnel whenever there is one. See
 	// updateroute.go.
 	update.Route(e.dialByTunnel)
+	update.Track(e.tunnelProxy)
 	return e
 }
 

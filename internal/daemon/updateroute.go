@@ -54,14 +54,27 @@ func (e *Engine) dialByTunnel(ctx context.Context, network, addr string) (net.Co
 	return r.DialContext(ctx, network, addr)
 }
 
-// updateProxy returns the proxy to use for this destination, or "" to dial it
-// directly.
-func (e *Engine) updateProxy(addr string) string {
+// tunnelProxy is the core's SOCKS address while the tunnel is up, "" while it
+// is not. It is also what the updater watches to know its pooled connections
+// have gone stale (update.Track): the two must be the same question, or the
+// pool is renewed on a change that does not move the route, or kept across one
+// that does.
+func (e *Engine) tunnelProxy() string {
 	e.mu.Lock()
 	connected, port := e.connected, e.settings.SocksPort
 	e.mu.Unlock()
 
 	if !connected || port <= 0 {
+		return ""
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// updateProxy returns the proxy to use for this destination, or "" to dial it
+// directly.
+func (e *Engine) updateProxy(addr string) string {
+	proxy := e.tunnelProxy()
+	if proxy == "" {
 		return ""
 	}
 	// A destination on this device or on the LAN is never worth sending round
@@ -72,7 +85,7 @@ func (e *Engine) updateProxy(addr string) string {
 	if host, _, err := net.SplitHostPort(addr); err == nil && isLocalHost(host) {
 		return ""
 	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	return proxy
 }
 
 // isLocalHost reports whether an address is on this device or on a private

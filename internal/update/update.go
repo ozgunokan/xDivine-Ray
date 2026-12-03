@@ -110,6 +110,35 @@ func (r *Release) Installable() bool {
 var route struct {
 	mu   sync.RWMutex
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	key  func() string
+}
+
+// Track names the state the route depends on, so a change in it reaches the
+// connections already open as well as the ones still to be dialled.
+//
+// The dial is decided per connection, but a keep-alive connection is dialled
+// once and then reused. Route is set once, at startup; what changes afterwards
+// is the tunnel, and a connection opened straight out the line while the tunnel
+// was down stayed in the pool and carried the update checks after it came up —
+// and the other way round, one into the core's SOCKS port outlived the core.
+// The first fix for this swapped the pool on Route, which is never called again
+// once the daemon is running, so in the case that mattered it did nothing. key
+// returns something that differs whenever the dial would choose differently;
+// the daemon passes the proxy address it is using, "" for none.
+func Track(key func() string) {
+	route.mu.Lock()
+	route.key = key
+	route.mu.Unlock()
+}
+
+func routeKey() string {
+	route.mu.RLock()
+	key := route.key
+	route.mu.RUnlock()
+	if key == nil {
+		return ""
+	}
+	return key()
 }
 
 // Route sets the dial function this package uses, or restores the ordinary one
@@ -144,6 +173,9 @@ func Route(dial func(ctx context.Context, network, addr string) (net.Conn, error
 // pool afterwards is closed by it once idle, and no request reaches it.
 type routed struct {
 	cur atomic.Pointer[http.Transport]
+
+	mu  sync.Mutex
+	key string
 }
 
 func newRouted() *routed {
@@ -153,7 +185,22 @@ func newRouted() *routed {
 }
 
 func (r *routed) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A changed route is noticed at the next request, before it can be handed
+	// a pooled connection that belongs to the old one. See Track.
+	if r.keyChanged(routeKey()) {
+		r.swap()
+	}
 	return r.cur.Load().RoundTrip(req)
+}
+
+func (r *routed) keyChanged(k string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if k == r.key {
+		return false
+	}
+	r.key = k
+	return true
 }
 
 // CloseIdleConnections is what http.Client.CloseIdleConnections looks for.

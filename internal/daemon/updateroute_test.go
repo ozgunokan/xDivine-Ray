@@ -39,6 +39,21 @@ func TestWithTheTunnelDownTheUpdateGoesOutTheLine(t *testing.T) {
 	}
 }
 
+// What the updater watches to renew its pooled connections (update.Track) has to
+// change exactly when the route does. A key that stayed the same across the
+// tunnel coming up would leave the check on the connection it opened over the
+// line; the updater has no other way of hearing about it.
+func TestThePoolKeyMovesWithTheTunnel(t *testing.T) {
+	down := routingEngine(t, false, 10808).tunnelProxy()
+	up := routingEngine(t, true, 10808).tunnelProxy()
+	if down == up {
+		t.Fatalf("the key is %q whether the tunnel is up or down", up)
+	}
+	if up != "127.0.0.1:10808" {
+		t.Fatalf("with the tunnel up the key is %q", up)
+	}
+}
+
 // The setting that sends the router's own traffic through the tunnel must not
 // come into it any more. It is off in the defaults, and this is the assertion
 // that the two questions have been separated.

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -417,5 +418,84 @@ func TestTheDefaultRouteIsTheOrdinaryOne(t *testing.T) {
 	resp.Body.Close()
 	if n := len(proxy.requests()); n != 1 {
 		t.Fatalf("the proxy saw %d requests after the route was set", n)
+	}
+}
+
+// The tunnel coming up or going down is not a call to Route: the daemon sets
+// its dial once and the dial decides per connection. What it cannot decide is a
+// connection it is never asked for, and a keep-alive connection opened before
+// the change is exactly that. So the check after the tunnel came up went out
+// the raw line on the connection the check before it had left open, and the
+// first one after it went down tried the core's SOCKS port, which had gone.
+// Both directions are checked, against one origin that keeps connections alive.
+//
+// The proxy counts the connections it is asked to open, so a pooled connection
+// through it would not show there; the origin sees which socket each request
+// arrived on, and that tells a reused connection from a new one either way.
+func TestAPooledConnectionDoesNotOutliveTheTunnelState(t *testing.T) {
+	var mu sync.Mutex
+	var from []string
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		from = append(from, r.RemoteAddr)
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	}))
+	defer origin.Close()
+	last := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return from[len(from)-1]
+	}
+
+	proxy := newSocksServer(t)
+	var up atomic.Bool
+	direct := &net.Dialer{}
+	Route(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if up.Load() {
+			return Via(proxy.addr())(ctx, network, addr)
+		}
+		return direct.DialContext(ctx, network, addr)
+	})
+	Track(func() string {
+		if up.Load() {
+			return proxy.addr()
+		}
+		return ""
+	})
+	t.Cleanup(func() { Track(nil); Route(nil) })
+
+	get := func() {
+		t.Helper()
+		resp, err := client.Get(origin.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+
+	get()
+	if n := len(proxy.requests()); n != 0 {
+		t.Fatalf("the proxy saw %d requests while the tunnel was down", n)
+	}
+	direct1 := last()
+
+	up.Store(true)
+	get()
+	if n := len(proxy.requests()); n != 1 || last() == direct1 {
+		t.Fatalf("after the tunnel came up the proxy saw %d requests, want 1: "+
+			"the check went out on the connection opened while it was down", n)
+	}
+	tunnelled := last()
+
+	up.Store(false)
+	get()
+	if last() == tunnelled {
+		t.Fatal("after the tunnel went down the check went into the tunnel " +
+			"on the connection opened while it was up")
+	}
+	if n := len(proxy.requests()); n != 1 {
+		t.Fatalf("after the tunnel went down the proxy saw %d requests, want 1", n)
 	}
 }
