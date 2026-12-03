@@ -597,6 +597,22 @@ func (d *DNS) revertUCI() (bool, error) {
 	_ = run("uci", "del_list", "dhcp.@dnsmasq[0].server="+d.upstream())
 
 	prev, had := parseNoresolvState(string(raw))
+	// A recorded "noresolv=1" with nothing left to ask is not the operator's
+	// setting coming back, it is this daemon's own edit coming back.
+	//
+	// The state file records what noresolv was when the edit was made. If a
+	// previous run was killed before it could revert — power cut, procd's
+	// SIGKILL — the flash still holds our `noresolv=1`, and the next connect
+	// records *that* as the operator's value. From then on every disconnect
+	// faithfully restores it, removes our server line, and leaves dnsmasq with
+	// no upstream at all: "warning: no upstream servers configured" in the log,
+	// and a LAN with no DNS whenever the tunnel is down. A DivineWRT router was
+	// in exactly that loop, with "noresolv=1" in /etc/xwrt-dns.state and no
+	// other server configured. The rule is the one dropStaleUpstream already
+	// applies: with no other upstream, noresolv is the outage, not a preference.
+	if had && prev != "0" && len(uciList("dhcp.@dnsmasq[0].server")) == 0 {
+		had = false
+	}
 	if had {
 		_ = run("uci", "set", "dhcp.@dnsmasq[0].noresolv="+prev)
 	} else {

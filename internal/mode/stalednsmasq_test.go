@@ -224,3 +224,51 @@ func flatten(in [][]string) []string {
 	}
 	return out
 }
+
+// The loop a killed run leaves behind. Our own noresolv=1 stayed in flash, the
+// next connect recorded it as the operator's value, and from then on every
+// disconnect restored it with nothing left to ask — dnsmasq with no upstream
+// whenever the tunnel was down. Seen on a real router: "noresolv=1" in the
+// state file and "no upstream servers configured" in the log after every stop.
+func TestARecordedNoresolvIsNotRestoredOverNothing(t *testing.T) {
+	f := &fakeUCIState{servers: []string{"127.0.0.1#15353"}, noresolv: "1", hasNR: true}
+	f.install(t)
+	recordedState(t, "noresolv=1\n")
+
+	if _, err := staleDNS(t).revertUCI(); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.servers) != 0 {
+		t.Fatalf("our entry is still there: %v", f.servers)
+	}
+	if f.hasNR || contains(flatten(f.ran), "dhcp.@dnsmasq[0].noresolv=1") {
+		t.Fatalf("noresolv=1 was put back with no upstream left: %v", f.ran)
+	}
+}
+
+// The same record with an upstream of the operator's still there is a real
+// preference — dnsmasq has something to ask — and it is restored as recorded.
+func TestARecordedNoresolvIsRestoredWhenAnUpstreamRemains(t *testing.T) {
+	f := &fakeUCIState{servers: []string{"127.0.0.1#15353", "9.9.9.9"},
+		noresolv: "1", hasNR: true}
+	f.install(t)
+	recordedState(t, "noresolv=1\n")
+
+	if _, err := staleDNS(t).revertUCI(); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(flatten(f.ran), "dhcp.@dnsmasq[0].noresolv=1") {
+		t.Fatalf("the operator's noresolv was not restored: %v", f.ran)
+	}
+}
+
+func recordedState(t *testing.T, content string) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(state, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := uciStateFile
+	uciStateFile = state
+	t.Cleanup(func() { uciStateFile = old })
+}
