@@ -437,6 +437,10 @@ var TR = {
 		"elle",
 	"Connect":
 		"Bağlan",
+	"Reconnect":
+		"Yeniden bağlan",
+	"Restart the tunnel on this server":
+		"Tüneli bu sunucuda yeniden başlat",
 	"Test":
 		"Test et",
 	"Certificate pinned. Read it again if the server has renewed it.":

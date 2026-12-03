@@ -102,6 +102,22 @@ function shortIssuer(dn) {
 	return m ? m[1] : dn;
 }
 
+// connectButton is a row's first action. On the row that is carrying traffic
+// right now it says Reconnect: the button there has always torn the tunnel down
+// and brought it up again on the same server, and labelled Connect it read as
+// though that server were not connected at all — the green dot beside it said
+// one thing and the button the opposite. Every other row still says Connect,
+// since what the button does there is move the tunnel onto that server.
+function connectButton(view, id, active) {
+	return E('button', {
+		'class': 'cbi-button cbi-button-apply',
+		'title': active ? _('Restart the tunnel on this server') : '',
+		'click': ui.createHandlerFn(view, function() {
+			return view.handleConnect(id);
+		})
+	}, active ? _('Reconnect') : _('Connect'));
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([ xwrt.config(), xwrt.status() ]);
@@ -880,12 +896,7 @@ return view.extend({
 				E('div', { 'class': 'td' }, p.subscription ? _('subscription') : _('manual')),
 				pingCell,
 				xwrt.rowActions([
-					E('button', {
-						'class': 'cbi-button cbi-button-apply',
-						'click': ui.createHandlerFn(self, function() {
-							return self.handleConnect(p.id);
-						})
-					}, _('Connect')),
+					connectButton(self, p.id, active),
 					' ',
 					E('button', {
 						'class': 'cbi-button cbi-button-neutral',
@@ -973,12 +984,7 @@ return view.extend({
 						(names.length > 3 ? ', …' : '') + ')' : '')
 				]),
 				xwrt.rowActions([
-					E('button', {
-						'class': 'cbi-button cbi-button-apply',
-						'click': ui.createHandlerFn(self, function() {
-							return self.handleConnect(g.id);
-						})
-					}, _('Connect')),
+					connectButton(self, g.id, active),
 					' ',
 					E('button', {
 						'class': 'cbi-button cbi-button-neutral',
