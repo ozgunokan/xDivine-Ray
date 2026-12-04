@@ -287,6 +287,22 @@ function lineBanner(status) {
 	return E('div', { 'class': 'alert-message warning' }, parts);
 }
 
+// guardBanner explains a LAN with no internet while the VPN is not connected.
+//
+// That is the kill switch doing its job — the VPN is on and the tunnel is not
+// up, so nothing is let out around it — and it looks exactly like a broken
+// router unless the page says so, and says how to undo it.
+function guardBanner(status) {
+	if (!status || !status.leak_guard || status.connected)
+		return [];
+	return E('div', { 'class': 'alert-message warning' }, [
+		E('div', {}, E('strong', {},
+			_('The VPN is not connected, and the leak guard is keeping the LAN offline'))),
+		E('div', { 'style': 'margin-top:.3em' },
+			_('Nothing from the LAN goes out around the tunnel while the VPN is on, so devices have no internet until it connects again. It keeps trying by itself. To use the internet without the VPN, press Disconnect.'))
+	]);
+}
+
 // --- what keeps going wrong ---------------------------------------------
 //
 // A tunnel can be up, carrying traffic, showing green here, and still be
@@ -463,8 +479,11 @@ function actionButtons(status, select, view) {
 		'click': ui.createHandlerFn(view, 'handleDisconnect')
 	}, _('Disconnect'));
 
+	// Not connected with the leak guard holding is the VPN on and the tunnel
+	// not there: the LAN is cut off on purpose, and Disconnect is the way to
+	// give it the plain internet back, so it has to be on the page.
 	if (!connected)
-		return [ connect ];
+		return status.leak_guard ? [ connect, disconnect ] : [ connect ];
 	if (switching)
 		return [ connect, disconnect ];
 	return [ disconnect ];
@@ -662,6 +681,7 @@ return view.extend({
 		var errorBox = E('div', { 'id': 'xwrt-error' }, failureBanner(status.last_error));
 		var fwBox = E('div', { 'id': 'xwrt-sysfw' }, systemFirewallBanner(status));
 		var lineBox = E('div', { 'id': 'xwrt-line' }, lineBanner(status));
+		var guardBox = E('div', { 'id': 'xwrt-guard' }, guardBanner(status));
 
 		poll.add(function() {
 			return xwrt.status().then(function(s) {
@@ -683,6 +703,7 @@ return view.extend({
 				dom.content(document.getElementById('xwrt-sysfw'),
 					systemFirewallBanner(s));
 				dom.content(document.getElementById('xwrt-line'), lineBanner(s));
+				dom.content(document.getElementById('xwrt-guard'), guardBanner(s));
 				dom.content(document.getElementById('xwrt-faults'), faultBox(s));
 				redrawActions(s);
 			});
@@ -699,6 +720,7 @@ return view.extend({
 			// connect attempt did. A dead line goes first of all: until it
 			// answers, every other message on the page is a consequence of it.
 			lineBox,
+			guardBox,
 			fwBox,
 			errorBox,
 

@@ -67,6 +67,11 @@ config xwrt 'main'
 	# theirs to allow.
 	option wan_restart '0'
 
+	# While the VPN is on, nothing from the LAN goes out around the tunnel —
+	# not during a reconnect, not after a failed connect, not on a connection
+	# opened before the tunnel came up, and not ping. Disconnect lifts it.
+	option kill_switch '1'
+
 	option ipv6 '0'
 
 	# How much the proxy core says. warning is the useful default: errors and

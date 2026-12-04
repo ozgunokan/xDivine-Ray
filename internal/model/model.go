@@ -676,6 +676,16 @@ type Settings struct {
 	// always on and says what it saw; acting on it is the operator's choice.
 	WANRestart bool `json:"wan_restart"`
 
+	// KillSwitch keeps LAN traffic from leaving outside the tunnel while the
+	// VPN is meant to be on: during a reconnect, after a failed connect, across
+	// a restart of the daemon, and for connections that were opened before the
+	// tunnel came up. See fw/guard.go.
+	//
+	// On by default. Turning the VPN off with Disconnect always lifts it; this
+	// only decides whether the daemon holds the line while the VPN is on but
+	// the tunnel is not there.
+	KillSwitch bool `json:"kill_switch"`
+
 	// BlockQUIC refuses UDP 443 from LAN clients in the one mode that cannot
 	// proxy it.
 	//
@@ -839,6 +849,9 @@ func Defaults() Settings {
 		// QUIC connection past the tunnel, which is not something anyone
 		// choosing a proxy mode is asking for.
 		BlockQUIC: true,
+		// On: a VPN that lets traffic out around it during every reconnect is
+		// not one anybody chose. See fw/guard.go.
+		KillSwitch: true,
 		// On, because the device this runs on usually has no clock of its own
 		// and the thing that would fix that is on the far side of the tunnel
 		// it cannot open with a wrong clock.
@@ -1121,6 +1134,10 @@ type Status struct {
 	// LineRestarts counts the times the daemon restarted the upstream
 	// interface for this, when wan_restart allows it to.
 	LineRestarts int `json:"line_restarts,omitempty"`
+	// LeakGuard is true while LAN traffic is held to the tunnel (kill_switch).
+	// With connected false it means the LAN has no internet on purpose: the
+	// VPN is on and the tunnel is not there.
+	LeakGuard bool `json:"leak_guard,omitempty"`
 }
 
 // CoreFault is one error a child process keeps producing, and how much.

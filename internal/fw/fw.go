@@ -51,6 +51,14 @@ type Plan struct {
 	// are always added on top of whatever the operator configured.
 	BypassCIDRs []string
 	BypassMACs  []string
+
+	// GuardResolver, with ResolverUID, has the leak guard also hold in the
+	// router's own resolver: dnsmasq, running as that user, may then reach
+	// the core over loopback and the tunnel and nothing else. Only set when
+	// dnsmasq is what points LAN lookups at the core (DNS mode "dnsmasq");
+	// see fw/guard.go.
+	GuardResolver bool
+	ResolverUID   int
 }
 
 // privateCIDRs are always excluded so LAN-to-LAN and link-local traffic never

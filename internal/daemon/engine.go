@@ -124,6 +124,10 @@ type Engine struct {
 	line         lineWatch
 	lineRestarts int
 
+	// guarded is whether the leak guard is installed. It outlives a
+	// connection on purpose; see guard.go in this package.
+	guarded bool
+
 	// The upstream link's resolvers, published by refreshEnvLocked and read
 	// without the lock. See bootResolver.
 	wanResolvers atomic.Pointer[[]string]
@@ -289,6 +293,7 @@ func (e *Engine) Status() model.Status {
 		st.LineStalledSince = e.line.stalledSince.Format(time.RFC3339)
 	}
 	st.LineRestarts = e.lineRestarts
+	st.LeakGuard = e.guarded
 	return st
 }
 
@@ -323,11 +328,20 @@ func (e *Engine) Connect(targetID string) error {
 
 	// What is working right now, read before connectLocked tears it down.
 	was := e.activeTargetLocked()
+	// And whether the VPN was on at all: a failed attempt from "off" must
+	// leave the LAN as it found it, guard included.
+	wasOn := false
+	if d, err := e.store.Load(); err == nil {
+		wasOn = d.Settings.Enabled
+	}
 
 	if err := e.connectLocked(targetID); err != nil {
 		e.record(err)
 		e.teardownLocked()
 		e.fallBackLocked(was, targetID)
+		if !e.connected && !wasOn {
+			e.lowerGuardLocked()
+		}
 		return err
 	}
 	// Only a connect that got all the way through clears the banner; a failed
@@ -459,6 +473,11 @@ func (e *Engine) connectLockedOnce(targetID string, retry bool) error {
 	e.teardownLocked()
 	e.settings = data.Settings
 	e.refreshEnvLocked()
+	// Before the core, the tunnel and the capture rules: from here until they
+	// are all up, the guard is the only thing keeping LAN traffic in. A guard
+	// left from the connection just torn down is still in place, so a switch
+	// has no gap at all; this refreshes it for what may be a new LAN or mode.
+	e.raiseGuardLocked(&data.Settings)
 
 	if err := e.startLocked(profile, group, members, data.Rules, &data.Settings); err != nil {
 		// A certificate that changed on a profile set to accept changes has
@@ -873,6 +892,9 @@ func (e *Engine) Disconnect() error {
 	defer e.mu.Unlock()
 
 	e.teardownLocked()
+	// Turning the VPN off is a choice, so the LAN goes back to the plain
+	// internet with it. First, so a failed write below cannot keep it cut off.
+	e.lowerGuardLocked()
 	if _, err := e.store.Update(func(d *ucicfg.Data) error {
 		d.Settings.Enabled = false
 		return nil
@@ -901,6 +923,7 @@ func (e *Engine) FactoryReset() error {
 	defer e.mu.Unlock()
 
 	e.teardownLocked()
+	e.lowerGuardLocked()
 	if err := e.store.Save(ucicfg.Factory()); err != nil {
 		return fmt.Errorf("could not write the factory configuration: %w", err)
 	}
@@ -962,6 +985,9 @@ func (e *Engine) teardownLocked() {
 func (e *Engine) ReapplyFirewall() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Before the connected check: the guard matters most exactly when the
+	// tunnel is not up.
+	e.reapplyGuardLocked()
 	if !e.connected || e.firewall == nil {
 		return nil
 	}
@@ -995,6 +1021,14 @@ func (e *Engine) Reload() error {
 	case e.profile != nil:
 		id = e.profile.ID
 	}
+	if !connected {
+		// Nothing to rebuild, but a guard held up for a VPN that is not
+		// connected must follow the settings: kill_switch turned off lifts it.
+		// (Disconnect is the other way, and it does its own.)
+		if d, err := e.store.Load(); err == nil && !d.Settings.KillSwitch {
+			e.lowerGuardLocked()
+		}
+	}
 	e.mu.Unlock()
 
 	if !connected {
@@ -1027,6 +1061,18 @@ func (e *Engine) ClearStaleState() {
 	s := data.Settings
 	e.refreshEnvLocked()
 	step := e.Log.Step(model.StepTeardown)
+
+	// The guard is not stale state when this start is about to reconnect: it
+	// is what keeps the minutes before the tunnel is up from leaking. Raised
+	// (or kept) for that; removed when nothing is going to connect.
+	if guardThere() {
+		e.guarded = true
+	}
+	if wouldRestore(s) {
+		e.raiseGuardLocked(&s)
+	} else {
+		e.lowerGuardLocked()
+	}
 
 	if backend, err := fw.New(e.env); err == nil && backend.Installed() {
 		if err := backend.Revert(); err != nil {
@@ -1251,6 +1297,12 @@ func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.teardownLocked()
+	// Kept if the next start will reconnect: a restart, an upgrade or a
+	// respawn then has no window for traffic to go out around the tunnel. The
+	// next start's ClearStaleState decides again, from the settings it reads.
+	if d, err := e.store.Load(); err != nil || !wouldRestore(d.Settings) {
+		e.lowerGuardLocked()
+	}
 }
 
 // --- stats -------------------------------------------------------------

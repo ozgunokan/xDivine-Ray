@@ -129,6 +129,10 @@ return view.extend({
 			_('Connect to the last used server once the upstream link comes up. With this off the service never dials out on its own — not after a reboot, not after a restart — and you connect when you want to. On a line that has no internet except through the tunnel, leave it on.'));
 		o.default = '1';
 
+		o = s.taboption('general', form.Flag, 'kill_switch', _('Leak guard (kill switch)'),
+			_('While the VPN is on, nothing from the LAN goes out around the tunnel: not while it reconnects, not after a failed connect, not on a connection opened before it came up, and not ping. If the tunnel cannot come up, devices have no internet until it does; Disconnect gives them the plain internet back. Devices and addresses set to bypass are not affected.'));
+		o.default = '1';
+
 		o = s.taboption('general', form.Flag, 'wan_restart', _('Restart a dead line'),
 			_('A mobile line can stay up while nothing comes back over it, and the VPN then looks broken when it is not. That is always detected and shown on the status page. With this on, the internet interface is also restarted when it happens — at most once every 15 minutes — which is what usually brings such a line back.'));
 		o.default = '0';

@@ -133,6 +133,7 @@ func (s *Store) load() (*Data, error) {
 		}
 		st.ProxyRouter = toBool(m.Get("proxy_router"), st.ProxyRouter)
 		st.WANRestart = toBool(m.Get("wan_restart"), st.WANRestart)
+		st.KillSwitch = toBool(m.Get("kill_switch"), st.KillSwitch)
 		st.BlockQUIC = toBool(m.Get("block_quic"), st.BlockQUIC)
 		st.SyncTime = toBool(m.Get("sync_time"), st.SyncTime)
 		if v := m.Get("log_level"); v != "" {
@@ -302,6 +303,7 @@ func (s *Store) save(d *Data) error {
 	main.Set("dns_mode", string(st.DNSMode))
 	main.Set("proxy_router", fromBool(st.ProxyRouter))
 	main.Set("wan_restart", fromBool(st.WANRestart))
+	main.Set("kill_switch", fromBool(st.KillSwitch))
 	main.Set("block_quic", fromBool(st.BlockQUIC))
 	main.Set("sync_time", fromBool(st.SyncTime))
 	main.Set("log_level", st.LogLevel)

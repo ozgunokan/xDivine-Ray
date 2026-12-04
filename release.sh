@@ -647,6 +647,7 @@ else
 	echo "==> stopping the service"
 	[ -x /etc/init.d/xwrt ] && /etc/init.d/xwrt stop 2>/dev/null
 	[ -x /etc/init.d/xwrt ] && /etc/init.d/xwrt disable 2>/dev/null
+	command -v nft >/dev/null 2>&1 && nft delete table inet xwrt_guard 2>/dev/null
 	teardown=0
 fi
 
@@ -675,7 +676,8 @@ if [ "$teardown" != "0" ]; then
 	echo
 	echo "!! xwrt is removed, but the teardown above could not clear everything." >&2
 	echo "!! LAN traffic may be going nowhere. Recover with:" >&2
-	echo "!!   nft delete table ip xwrt; rm -f /tmp/dnsmasq.d/xwrt.conf" >&2
+	echo "!!   nft delete table ip xwrt; nft delete table inet xwrt_guard" >&2
+	echo "!!   rm -f /tmp/dnsmasq.d/xwrt.conf" >&2
 	echo "!!   /etc/init.d/dnsmasq restart; fw4 restart" >&2
 	exit 1
 fi

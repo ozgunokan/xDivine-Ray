@@ -583,6 +583,14 @@ var TR = {
 		"Açılışta bağlan",
 	"Connect to the last used server once the upstream link comes up. With this off the service never dials out on its own — not after a reboot, not after a restart — and you connect when you want to. On a line that has no internet except through the tunnel, leave it on.":
 		"Üst bağlantı geldiğinde en son kullanılan sunucuya bağlanır. Bu kapalıyken servis kendiliğinden hiç bağlanmaz — ne yeniden başlatmadan sonra, ne servis yeniden başladığında — bağlantıyı siz istediğinizde kurarsınız. Tünel olmadan internete çıkmayan bir hatta açık bırakın.",
+	"Leak guard (kill switch)":
+		"Sızıntı koruması (kill switch)",
+	"While the VPN is on, nothing from the LAN goes out around the tunnel: not while it reconnects, not after a failed connect, not on a connection opened before it came up, and not ping. If the tunnel cannot come up, devices have no internet until it does; Disconnect gives them the plain internet back. Devices and addresses set to bypass are not affected.":
+		"VPN açıkken LAN'dan hiçbir şey tünelin dışından çıkmaz: yeniden bağlanırken de, başarısız bir bağlantıdan sonra da, tünel kurulmadan önce açılmış bağlantılarda da, ping'de de. Tünel kurulamazsa cihazlar kurulana kadar internete çıkamaz; “Bağlantıyı kes” onlara normal interneti geri verir. Atlatılacak olarak ayarlanmış cihazlar ve adresler etkilenmez.",
+	"The VPN is not connected, and the leak guard is keeping the LAN offline":
+		"VPN bağlı değil; sızıntı koruması LAN'ı internetten ayrı tutuyor",
+	"Nothing from the LAN goes out around the tunnel while the VPN is on, so devices have no internet until it connects again. It keeps trying by itself. To use the internet without the VPN, press Disconnect.":
+		"VPN açıkken LAN'dan hiçbir şey tünelin dışından çıkmaz; bu yüzden cihazlar VPN yeniden bağlanana kadar internete çıkamaz. Kendiliğinden denemeye devam ediyor. İnterneti VPN olmadan kullanmak için “Bağlantıyı kes”e basın.",
 	"Restart a dead line":
 		"Cevap vermeyen hattı yeniden başlat",
 	"A mobile line can stay up while nothing comes back over it, and the VPN then looks broken when it is not. That is always detected and shown on the status page. With this on, the internet interface is also restarted when it happens — at most once every 15 minutes — which is what usually brings such a line back.":

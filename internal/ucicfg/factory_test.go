@@ -109,6 +109,29 @@ func TestWanRestartIsKept(t *testing.T) {
 	}
 }
 
+// kill_switch is on by default and an operator's "off" survives a save.
+func TestKillSwitchIsKept(t *testing.T) {
+	t.Setenv("XWRT_CONFDIR", t.TempDir())
+	if !Factory().Settings.KillSwitch {
+		t.Fatal("kill_switch is off by default")
+	}
+	s := NewStore(New())
+	for _, want := range []bool{false, true} {
+		d := Factory()
+		d.Settings.KillSwitch = want
+		if err := s.Save(d); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Settings.KillSwitch != want {
+			t.Errorf("kill_switch saved as %v reads back as %v", want, got.Settings.KillSwitch)
+		}
+	}
+}
+
 // A configuration kept across an upgrade still says dns '1.1.1.1', the old
 // default. It is read as DNS over HTTPS; one that asks for TCP explicitly, or
 // names some other server, is read exactly as written.

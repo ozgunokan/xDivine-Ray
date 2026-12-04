@@ -192,6 +192,9 @@ if [ -x /usr/libexec/xwrt-teardown ]; then
 else
 	/etc/init.d/xwrt stop >/dev/null 2>&1
 	/etc/init.d/xwrt disable >/dev/null 2>&1
+	# A stop keeps the leak guard when the daemon would reconnect; a removal
+	# must not, or the LAN stays offline with nothing left to explain it.
+	nft delete table inet xwrt_guard >/dev/null 2>&1
 fi
 exit 0
 endef

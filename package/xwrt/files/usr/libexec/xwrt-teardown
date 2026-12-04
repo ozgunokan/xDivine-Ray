@@ -118,6 +118,8 @@ leftovers() {
 	out=""
 	command -v nft >/dev/null 2>&1 && nft list table ip xwrt >/dev/null 2>&1 &&
 		out="$out capture-rules"
+	command -v nft >/dev/null 2>&1 && nft list table inet xwrt_guard >/dev/null 2>&1 &&
+		out="$out leak-guard"
 	[ -n "$(snippets)" ] && out="$out dnsmasq-snippet"
 	[ -f /etc/xwrt-dns.state ] && out="$out dns-state"
 	ip link show "$TUNDEV" >/dev/null 2>&1 && out="$out $TUNDEV"
@@ -191,6 +193,13 @@ if command -v nft >/dev/null 2>&1 && nft list table ip xwrt >/dev/null 2>&1; the
 	echo "    capture rules were still installed; removing them"
 	nft delete table ip xwrt 2>/dev/null
 fi
+# The leak guard outlives a stop on purpose, so that a restart leaks nothing.
+# Removing xwrt is not a restart: left behind, it would keep the LAN offline
+# with nothing installed that could explain why.
+if command -v nft >/dev/null 2>&1 && nft list table inet xwrt_guard >/dev/null 2>&1; then
+	echo "    the leak guard was still installed; removing it"
+	nft delete table inet xwrt_guard 2>/dev/null
+fi
 
 dnsmasq_dirty=""
 for f in $(snippets); do
@@ -235,7 +244,8 @@ if [ -n "$left" ]; then
 	echo
 	echo "!! this is still in the kernel:$left" >&2
 	echo "!! LAN traffic may be going nowhere. Recover with:" >&2
-	echo "!!   nft delete table ip xwrt; rm -f /tmp/dnsmasq.d/xwrt.conf" >&2
+	echo "!!   nft delete table ip xwrt; nft delete table inet xwrt_guard" >&2
+	echo "!!   rm -f /tmp/dnsmasq.d/xwrt.conf" >&2
 	echo "!!   /etc/init.d/dnsmasq restart; fw4 restart" >&2
 	exit 1
 fi
