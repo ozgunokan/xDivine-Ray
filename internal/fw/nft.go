@@ -228,8 +228,23 @@ func (b *nftBackend) writeTProxyChain(s *strings.Builder, p Plan) {
 	b.writeScopeGuards(s, p)
 	// Packets belonging to an already established transparent socket must be
 	// re-marked, not re-tproxied.
+	//
+	// TCP only. For UDP the same match is a trap: to answer a client, the core
+	// opens a transparent socket bound to the address the client wrote to —
+	// 8.8.8.8:53, say — and leaves it unconnected. `socket transparent` finds
+	// that socket for every later packet to 8.8.8.8:53, from any client and
+	// any port, and hands it there instead of to the listener. That socket only
+	// ever writes, so the packet is gone. The first query to a server worked
+	// and every one after it timed out until the core let the socket go, which
+	// on a phone reads as "it fails three or four times, then works": a speed
+	// test, a game, anything with its own DNS. Measured on a device: four DNS
+	// servers, one answer each, then nothing; with this rule gone, all of them.
+	//
+	// UDP loses nothing by going straight to `tproxy`: the kernel's own lookup
+	// there takes an existing socket only if it is connected to that exact
+	// client, and otherwise picks the listener — the distinction this match
+	// does not make.
 	s.WriteString("\t\tmeta l4proto tcp socket transparent 1 meta mark set " + tmark + " accept\n")
-	s.WriteString("\t\tmeta l4proto udp socket transparent 1 meta mark set " + tmark + " accept\n")
 	if p.RedirectDNS {
 		s.WriteString("\t\tudp dport 53 tproxy to :" + dnsPort + " meta mark set " + tmark + " accept\n")
 		s.WriteString("\t\ttcp dport 53 tproxy to :" + dnsPort + " meta mark set " + tmark + " accept\n")

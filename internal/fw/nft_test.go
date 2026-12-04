@@ -169,6 +169,26 @@ func TestTProxyModeCoversBothProtocols(t *testing.T) {
 	}
 }
 
+// The established-socket shortcut is for TCP. Applied to UDP it matches the
+// core's reply socket — bound to the server's address, never read from — for
+// every new packet to that server, and the packets vanish: on a device, one
+// DNS answer per server and then timeouts. See writeTProxyChain.
+func TestTProxyUDPAlwaysReachesTheListener(t *testing.T) {
+	b := &nftBackend{}
+	for _, dns := range []bool{false, true} {
+		p := planFor(model.ModeTProxy)
+		p.RedirectDNS = dns
+		rs := b.ruleset(p)
+		if strings.Contains(rs, "udp socket transparent") {
+			t.Fatalf("UDP is matched against existing transparent sockets, which "+
+				"steals packets for the core's reply sockets:\n%s", rs)
+		}
+		if !strings.Contains(rs, "meta l4proto tcp socket transparent 1") {
+			t.Fatal("the TCP shortcut for established connections is gone too")
+		}
+	}
+}
+
 func TestTunModeInstallsNoCaptureRules(t *testing.T) {
 	b := &nftBackend{}
 	p := planFor(model.ModeTUN)
