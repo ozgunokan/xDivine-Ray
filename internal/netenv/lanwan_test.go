@@ -141,6 +141,12 @@ func TestAQMAPUplinkIsNotFiledAsALAN(t *testing.T) {
 	if e.WANDevice != "qmimux0" {
 		t.Fatalf("the upstream device was detected as %q", e.WANDevice)
 	}
+	// What ifup takes. The device name is not an interface name, and the
+	// modem's interface name is not "wan" — restarting a dead line needs the
+	// one that carries the default route.
+	if e.WANInterface != "modem_1_1_2" {
+		t.Fatalf("the upstream interface was detected as %q", e.WANInterface)
+	}
 	for _, d := range e.LANDevices {
 		if d == "qmimux0" {
 			t.Fatalf("the upstream device is in lan_devices: %v", e.LANDevices)

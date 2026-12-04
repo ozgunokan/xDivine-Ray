@@ -44,6 +44,9 @@ type Env struct {
 	WANDevice  string   `json:"wan_device"`
 	WANGateway string   `json:"wan_gateway"`
 	WANAddress string   `json:"wan_address"`
+	// WANInterface is OpenWrt's name for the upstream (lte, wan, wwan…): what
+	// `ifup` takes, which the device name is not.
+	WANInterface string `json:"wan_interface,omitempty"`
 
 	// WANResolvers are the DNS servers the upstream link handed this device.
 	// They are what resolves a name when nothing is tunnelled, and the only
@@ -299,6 +302,7 @@ func (e *Env) fromUbus(d *ubusDumpResult) {
 				if isIPv4(r.Nexthop) && e.WANGateway == "" {
 					e.WANGateway = r.Nexthop
 					e.WANDevice = dev
+					e.WANInterface = name
 				}
 			}
 		}

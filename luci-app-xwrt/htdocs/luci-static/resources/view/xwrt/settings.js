@@ -129,6 +129,10 @@ return view.extend({
 			_('Connect to the last used server once the upstream link comes up. With this off the service never dials out on its own — not after a reboot, not after a restart — and you connect when you want to. On a line that has no internet except through the tunnel, leave it on.'));
 		o.default = '1';
 
+		o = s.taboption('general', form.Flag, 'wan_restart', _('Restart a dead line'),
+			_('A mobile line can stay up while nothing comes back over it, and the VPN then looks broken when it is not. That is always detected and shown on the status page. With this on, the internet interface is also restarted when it happens — at most once every 15 minutes — which is what usually brings such a line back.'));
+		o.default = '0';
+
 		o = s.taboption('general', form.Flag, 'update_check', _('Check for updates'),
 			_('Ask once a day whether a newer version has been released, and say so on the About page. Nothing is ever installed without you pressing the button; this only decides whether the question is asked at all.'));
 		o.default = '1';

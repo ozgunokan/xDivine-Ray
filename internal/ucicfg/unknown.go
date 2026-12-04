@@ -21,7 +21,7 @@ var knownOptions = map[string]map[string]bool{
 		"enabled", "active", "active_kind", "mode",
 		"socks_port", "http_port", "tproxy_port", "dns_port", "stats_port", "api_port", "conn_idle", "keepalive", "sniff",
 		"dns", "dns_mode", "log_level", "allow_lan", "auto_connect", "ipv6",
-		"proxy_router", "block_quic", "sync_time", "update_check", "update_repo",
+		"proxy_router", "block_quic", "sync_time", "update_check", "update_repo", "wan_restart",
 		"xray_bin", "hev_bin", "run_dir",
 		"tun_name", "tun_addr", "tun_mask", "tun_mtu",
 		"fwmark", "route_table", "lan_device", "wan_device",

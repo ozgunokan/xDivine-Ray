@@ -683,7 +683,8 @@ return baseclass.extend({
 		case 'detect':    return _('network detection');
 		case 'teardown':  return _('disconnect');
 		case 'subscribe': return _('subscription');
-		default:          return step || '';
+		case 'line':      return _('internet line');
+		default:         return step || '';
 		}
 	},
 

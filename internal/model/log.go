@@ -83,6 +83,7 @@ const (
 	StepDetect    Step = "detect"    // discovering the device's network layout
 	StepTeardown  Step = "teardown"  // undoing the above
 	StepSubscribe Step = "subscribe" // fetching a subscription
+	StepLine      Step = "line"      // watching whether the upstream line answers
 )
 
 // LogEntry is one line of the daemon's ring buffer.

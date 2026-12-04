@@ -261,6 +261,32 @@ function systemFirewallBanner(status) {
 	return E('div', { 'class': 'alert-message warning' }, parts);
 }
 
+// lineBanner says the upstream line has stopped answering.
+//
+// The tunnel cannot tell this from its own faults: what it sees is DNS timing
+// out and every connection failing, and that is what anybody looking at it
+// would go and try to fix. The daemon reads the interface's own counters —
+// packets leaving, none arriving — and when it says the line is dead, this is
+// where that is put, above everything else, because nothing else on the page
+// will be true until the line comes back.
+function lineBanner(status) {
+	if (!status || !status.line_stalled_since)
+		return [];
+
+	var parts = [
+		E('div', {}, E('strong', {},
+			_('The internet line has stopped answering since %s')
+				.format(xwrt.localDateTime(status.line_stalled_since)))),
+		E('div', { 'style': 'margin-top:.3em' },
+			_('Packets leave this router and nothing comes back. This is the line, not the VPN or DNS: nothing will work until it answers again. Restarting the internet interface (Network → Interfaces → Restart) usually brings a mobile line back; the “Restart a dead line” setting lets this happen by itself.'))
+	];
+	if (status.line_restarts > 0)
+		parts.push(E('div', { 'style': 'margin-top:.3em' },
+			_('The interface has been restarted %d times for this.').format(status.line_restarts)));
+
+	return E('div', { 'class': 'alert-message warning' }, parts);
+}
+
 // --- what keeps going wrong ---------------------------------------------
 //
 // A tunnel can be up, carrying traffic, showing green here, and still be
@@ -635,6 +661,7 @@ return view.extend({
 
 		var errorBox = E('div', { 'id': 'xwrt-error' }, failureBanner(status.last_error));
 		var fwBox = E('div', { 'id': 'xwrt-sysfw' }, systemFirewallBanner(status));
+		var lineBox = E('div', { 'id': 'xwrt-line' }, lineBanner(status));
 
 		poll.add(function() {
 			return xwrt.status().then(function(s) {
@@ -655,6 +682,7 @@ return view.extend({
 					failureBanner(s.last_error));
 				dom.content(document.getElementById('xwrt-sysfw'),
 					systemFirewallBanner(s));
+				dom.content(document.getElementById('xwrt-line'), lineBanner(s));
 				dom.content(document.getElementById('xwrt-faults'), faultBox(s));
 				redrawActions(s);
 			});
@@ -668,7 +696,9 @@ return view.extend({
 
 			// Above the failed-connect banner: a router with no NAT explains
 			// more of what somebody is looking at than whatever the last
-			// connect attempt did.
+			// connect attempt did. A dead line goes first of all: until it
+			// answers, every other message on the page is a consequence of it.
+			lineBox,
 			fwBox,
 			errorBox,
 

@@ -92,6 +92,8 @@ var TR = {
 		"bağlantı kesme",
 	"subscription":
 		"abonelik",
+	"internet line":
+		"internet hattı",
 	"service":
 		"servis",
 	"core":
@@ -581,6 +583,16 @@ var TR = {
 		"Açılışta bağlan",
 	"Connect to the last used server once the upstream link comes up. With this off the service never dials out on its own — not after a reboot, not after a restart — and you connect when you want to. On a line that has no internet except through the tunnel, leave it on.":
 		"Üst bağlantı geldiğinde en son kullanılan sunucuya bağlanır. Bu kapalıyken servis kendiliğinden hiç bağlanmaz — ne yeniden başlatmadan sonra, ne servis yeniden başladığında — bağlantıyı siz istediğinizde kurarsınız. Tünel olmadan internete çıkmayan bir hatta açık bırakın.",
+	"Restart a dead line":
+		"Cevap vermeyen hattı yeniden başlat",
+	"A mobile line can stay up while nothing comes back over it, and the VPN then looks broken when it is not. That is always detected and shown on the status page. With this on, the internet interface is also restarted when it happens — at most once every 15 minutes — which is what usually brings such a line back.":
+		"Mobil hat açık görünürken üzerinden hiçbir şey geri gelmeyebilir; o zaman VPN bozuk gibi görünür ama sorun onda değildir. Bu durum her zaman algılanır ve durum sayfasında gösterilir. Bu açıksa internet arayüzü de o anda yeniden başlatılır — en fazla 15 dakikada bir — ki böyle bir hattı genelde geri getiren budur.",
+	"The internet line has stopped answering since %s":
+		"İnternet hattı %s saatinden beri cevap vermiyor",
+	"Packets leave this router and nothing comes back. This is the line, not the VPN or DNS: nothing will work until it answers again. Restarting the internet interface (Network → Interfaces → Restart) usually brings a mobile line back; the “Restart a dead line” setting lets this happen by itself.":
+		"Paketler bu yönlendiriciden çıkıyor ama hiçbir şey geri gelmiyor. Sorun VPN'de ya da DNS'te değil, hattın kendisinde: hat yeniden cevap verene kadar hiçbir şey çalışmaz. İnternet arayüzünü yeniden başlatmak (Ağ → Arayüzler → Yeniden başlat) mobil hattı genelde geri getirir; “Cevap vermeyen hattı yeniden başlat” ayarı bunu kendiliğinden yapar.",
+	"The interface has been restarted %d times for this.":
+		"Bunun için arayüz %d kez yeniden başlatıldı.",
 	"Core log level":
 		"Çekirdek günlük düzeyi",
 	"none":

@@ -667,6 +667,15 @@ type Settings struct {
 	// not just forwarded LAN traffic.
 	ProxyRouter bool `json:"proxy_router"`
 
+	// WANRestart lets the daemon restart the upstream interface (ifup) when
+	// the line has gone dead without going down — sending, receiving nothing.
+	//
+	// Off by default. It is the right cure on a mobile line, where it is what a
+	// person does by hand, and the wrong one on a line whose silence has some
+	// other cause, where it would bounce the link to no purpose. Detection is
+	// always on and says what it saw; acting on it is the operator's choice.
+	WANRestart bool `json:"wan_restart"`
+
 	// BlockQUIC refuses UDP 443 from LAN clients in the one mode that cannot
 	// proxy it.
 	//
@@ -814,10 +823,10 @@ func Defaults() Settings {
 		// Measured on an LTE line through the tunnel, a burst of fifteen cold
 		// lookups the way a phone makes them: 140–170 ms median over DoH,
 		// 280–350 ms over TCP. That is the wait before every new site opens.
-		DNS:       DefaultDNS,
-		DNSMode:   DNSDnsmasq,
-		LogLevel:  "warning",
-		AllowLAN:  true,
+		DNS:      DefaultDNS,
+		DNSMode:  DNSDnsmasq,
+		LogLevel: "warning",
+		AllowLAN: true,
 		// On, so a device that comes up with no configuration file still
 		// reconnects by itself; the shipped configuration says the same. It is
 		// only consulted when there is no file at all — Normalize does not
@@ -1098,6 +1107,20 @@ type Status struct {
 	// usually the file it cannot parse. Empty when it had nothing to say, which
 	// normally means it was simply never started.
 	SystemFirewallReason string `json:"system_firewall_reason,omitempty"`
+
+	// LineStalledSince says the upstream line is sending and getting nothing
+	// back, and since when. Empty while the line answers.
+	//
+	// A mobile line can die without going down: the interface stays up, keeps
+	// its address, and every packet leaves and none returns. Nothing announces
+	// it, so the status said "connected" for eight hours on a device whose
+	// line had been dead since the morning, and the only visible sign was the
+	// core's DNS failing a few hundred times — which reads as a DNS problem and
+	// is not one. See linewatch.go.
+	LineStalledSince string `json:"line_stalled_since,omitempty"`
+	// LineRestarts counts the times the daemon restarted the upstream
+	// interface for this, when wan_restart allows it to.
+	LineRestarts int `json:"line_restarts,omitempty"`
 }
 
 // CoreFault is one error a child process keeps producing, and how much.

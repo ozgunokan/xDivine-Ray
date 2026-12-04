@@ -84,6 +84,31 @@ func TestAResetRoundTrips(t *testing.T) {
 	}
 }
 
+// wan_restart is off unless someone turns it on, and once on it stays on: an
+// operator who allowed the daemon to restart a dead line and then finds the
+// setting gone after the next save has been told one thing and given another.
+func TestWanRestartIsKept(t *testing.T) {
+	t.Setenv("XWRT_CONFDIR", t.TempDir())
+	if Factory().Settings.WANRestart {
+		t.Fatal("wan_restart is on by default")
+	}
+	s := NewStore(New())
+	for _, want := range []bool{true, false} {
+		d := Factory()
+		d.Settings.WANRestart = want
+		if err := s.Save(d); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Settings.WANRestart != want {
+			t.Errorf("wan_restart saved as %v reads back as %v", want, got.Settings.WANRestart)
+		}
+	}
+}
+
 // A configuration kept across an upgrade still says dns '1.1.1.1', the old
 // default. It is read as DNS over HTTPS; one that asks for TCP explicitly, or
 // names some other server, is read exactly as written.
@@ -91,9 +116,9 @@ func TestTheOldDefaultResolverIsUpgraded(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XWRT_CONFDIR", dir)
 	for in, want := range map[string]string{
-		"1.1.1.1":                     "https://1.1.1.1/dns-query",
-		"tcp://1.1.1.1":               "tcp://1.1.1.1",
-		"8.8.8.8":                     "8.8.8.8",
+		"1.1.1.1":                      "https://1.1.1.1/dns-query",
+		"tcp://1.1.1.1":                "tcp://1.1.1.1",
+		"8.8.8.8":                      "8.8.8.8",
 		"https://dns.google/dns-query": "https://dns.google/dns-query",
 	} {
 		conf := "config xwrt 'main'\n\toption dns '" + in + "'\n"

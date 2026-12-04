@@ -119,6 +119,11 @@ type Engine struct {
 	// When the connection table was last reported as nearly full.
 	conntrackWarnedAt time.Time
 
+	// Whether the upstream line is answering, read off its packet counters on
+	// the stats clock. See linewatch.go.
+	line         lineWatch
+	lineRestarts int
+
 	// The upstream link's resolvers, published by refreshEnvLocked and read
 	// without the lock. See bootResolver.
 	wanResolvers atomic.Pointer[[]string]
@@ -280,6 +285,10 @@ func (e *Engine) Status() model.Status {
 		st.SystemFirewallDown = true
 		st.SystemFirewallReason = sysFW.Reason
 	}
+	if e.connected && e.line.stalled {
+		st.LineStalledSince = e.line.stalledSince.Format(time.RFC3339)
+	}
+	st.LineRestarts = e.lineRestarts
 	return st
 }
 
@@ -1253,6 +1262,9 @@ func (e *Engine) startStatsLocked() {
 	port := e.settings.StatsPort
 
 	e.history.Reset()
+	// A new connection judges the line afresh. When the last restart was is
+	// kept: the limit on restarts is about the line, not about the connection.
+	e.line = lineWatch{lastRestart: e.line.lastRestart}
 
 	// The two questions the counters cannot answer, each on its own clock:
 	// which member the balancer is using, and how far away each server is.
@@ -1305,6 +1317,10 @@ func (e *Engine) startStatsLocked() {
 			case <-stop:
 				return
 			case <-ticker.C:
+				// Before the core is asked anything, and whatever it answers:
+				// a dead line is exactly when the core's stats are least
+				// likely to be the interesting part.
+				e.checkLine(time.Now())
 				up, down, perTag, err := queryStats(bin, port)
 				if err != nil {
 					continue

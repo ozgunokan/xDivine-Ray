@@ -60,6 +60,13 @@ config xwrt 'main'
 	# Reconnect at boot to the last used profile.
 	option auto_connect '1'
 
+	# A mobile line can stay "up" while nothing comes back over it. That is
+	# always noticed and reported; with this on, the upstream interface is also
+	# restarted (ifup), at most once every 15 minutes, which is what usually
+	# brings such a line back. Off by default: restarting someone's WAN is
+	# theirs to allow.
+	option wan_restart '0'
+
 	option ipv6 '0'
 
 	# How much the proxy core says. warning is the useful default: errors and
