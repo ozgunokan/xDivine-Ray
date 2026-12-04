@@ -87,6 +87,31 @@ set -e
 
 [ -f usr/sbin/xwrt ] || { echo "run this from inside the unpacked bundle"; exit 1; }
 
+# Out of the service's cgroup, before anything else.
+#
+# The updater in LuCI starts this script from inside the daemon, and procd on a
+# current OpenWrt puts every service in a cgroup of its own and, when the
+# service stops, kills everything in that cgroup — setsid or not, since a new
+# session is still the same cgroup. So this script stopped the service and was
+# killed by it, between "stopping the service" and "copying files": nothing
+# replaced, no service, and with the leak guard up, no internet for the LAN
+# either. That happened, on 1.0.31 -> 1.0.32. Moving to the root cgroup takes
+# this script, and everything it starts, out of what a stop kills. It is done
+# here and not only in the daemon because this is the copy that runs: an update
+# is started by the old version's daemon and carried out by the new one's
+# installer.
+xwrt_cg=$(sed -n 's/^0:://p' /proc/$$/cgroup 2>/dev/null || true)
+case "$xwrt_cg" in
+	/services/xwrt/*|/services/xwrt)
+		if echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; then
+			echo "    (left the service's cgroup, so stopping the service cannot stop this)"
+		else
+			echo "    warning: could not leave the service's cgroup ($xwrt_cg);" \
+				"stopping the service may end this installer" >&2
+		fi
+		;;
+esac
+
 fail=0
 
 # --- checks that happen before anything is touched ---------------------------

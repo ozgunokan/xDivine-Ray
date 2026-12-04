@@ -387,6 +387,10 @@ func (e *Engine) runInstall() error {
 	if err := cmd.Start(); err != nil {
 		return done(fmt.Errorf("could not start the installer: %w", err))
 	}
+	if err := leaveServiceCgroup(cmd.Process.Pid); err != nil {
+		e.Log.Infof("the installer stays in the service's cgroup (%v); "+
+			"its own first lines move it out", err)
+	}
 	// Not waited for on purpose: it is going to stop this process.
 	go func() { _ = cmd.Wait() }()
 	e.setStage(StageInstalling)
