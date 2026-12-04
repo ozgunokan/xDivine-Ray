@@ -89,8 +89,9 @@ func TestBypassedDomainsResolveOffTheTunnel(t *testing.T) {
 		t.Errorf("scoped domains = %v, want both rule domains", first.Domains)
 	}
 	// The upstream resolver must still be there for everything else, reached
-	// over TCP so a server that drops UDP cannot take name resolution with it.
-	if cfg.DNS.Servers[len(cfg.DNS.Servers)-1] != "tcp://1.1.1.1" {
+	// over a stream (DoH by default, TCP for a bare address) so a server that
+	// drops UDP cannot take name resolution with it.
+	if cfg.DNS.Servers[len(cfg.DNS.Servers)-1] != model.DefaultDNS {
 		t.Errorf("upstream resolver missing: %#v", cfg.DNS.Servers)
 	}
 	// And the query has to leave the tunnel: an ISP resolver answers nothing

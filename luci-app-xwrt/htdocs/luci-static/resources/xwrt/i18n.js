@@ -617,6 +617,10 @@ var TR = {
 		"Üst DNS sunucusu",
 	"DNS inbound port":
 		"DNS giriş portu",
+	"An internal port on the router where the core answers DNS. Clients still use port 53; do not change this to fix DNS problems.":
+		"Router içinde çekirdeğin DNS'e cevap verdiği iç port. İstemciler yine 53 numaralı portu kullanır; DNS sorunlarını çözmek için bunu değiştirmeyin.",
+	"53 belongs to dnsmasq, the resolver clients talk to. The core cannot share it; leave this at 15353.":
+		"53 numaralı port dnsmasq'ın, yani istemcilerin konuştuğu DNS sunucusunun. Çekirdek onu paylaşamaz; bunu 15353 olarak bırakın.",
 	"Exempt networks":
 		"Muaf ağlar",
 	"Destinations that never go through the proxy. LAN networks and private ranges are added on their own.":
@@ -715,10 +719,10 @@ var TR = {
 		"Redirect modu TCP'yi proxy'ler, UDP'yi do\u011frudan d\u0131\u015far\u0131 b\u0131rak\u0131r; yani video sitelerinin kulland\u0131\u011f\u0131 QUIC t\u00fcnelin tamamen d\u0131\u015f\u0131nda kal\u0131r. O do\u011frudan yol filtrelendi\u011finde ya da yava\u015flat\u0131ld\u0131\u011f\u0131nda sonu\u00e7 hata de\u011fil, donan bir video olur. QUIC reddedilirse taray\u0131c\u0131 an\u0131nda proxy'lenen TCP'ye d\u00fc\u015fer.",
 	"A bare address is queried over TCP through the tunnel. A URL is used as written, so https://\u2026 is DNS over HTTPS \u2014 steadier, and it does not fill the log with connection-reset errors.":
 		"D\u00fcz bir adres, t\u00fcnel \u00fczerinden TCP ile sorgulan\u0131r. URL ise oldu\u011fu gibi kullan\u0131l\u0131r; yani https://\u2026 DNS over HTTPS demektir \u2014 daha kararl\u0131d\u0131r ve g\u00fcnl\u00fc\u011f\u00fc ba\u011flant\u0131 kopma hatalar\u0131yla doldurmaz.",
-	"1.1.1.1 \u2014 Cloudflare, over TCP":
-		"1.1.1.1 \u2014 Cloudflare, TCP \u00fczerinden",
-	"Cloudflare, over HTTPS (DoH)":
-		"Cloudflare, HTTPS \u00fczerinden (DoH)",
+	"Cloudflare, over TCP":
+		"Cloudflare, TCP \u00fczerinden",
+	"Cloudflare, over HTTPS (DoH) \u2014 recommended":
+		"Cloudflare, HTTPS \u00fczerinden (DoH) \u2014 \u00f6nerilen",
 	"8.8.8.8 \u2014 Google, over TCP":
 		"8.8.8.8 \u2014 Google, TCP \u00fczerinden",
 	"Google, over HTTPS (DoH)":

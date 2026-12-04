@@ -184,11 +184,15 @@ return view.extend({
 		// even be typed here before, because the field insisted on a bare host.
 		o = s.taboption('dns', form.Value, 'dns', _('Upstream DNS server'),
 			_('A bare address is queried over TCP through the tunnel. A URL is used as written, so https://… is DNS over HTTPS — steadier, and it does not fill the log with connection-reset errors.'));
-		o.default = '1.1.1.1';
-		o.value('1.1.1.1', _('1.1.1.1 — Cloudflare, over TCP'));
-		o.value('https://1.1.1.1/dns-query', _('Cloudflare, over HTTPS (DoH)'));
-		o.value('8.8.8.8', _('8.8.8.8 — Google, over TCP'));
+		// DoH first and by default: on a line through the tunnel it answered a
+		// burst of cold lookups in about half the time TCP took. The TCP entry
+		// is spelled tcp:// because a bare 1.1.1.1 — the old default — is read
+		// as DoH now, so choosing TCP has to look like a choice.
+		o.default = 'https://1.1.1.1/dns-query';
+		o.value('https://1.1.1.1/dns-query', _('Cloudflare, over HTTPS (DoH) — recommended'));
 		o.value('https://dns.google/dns-query', _('Google, over HTTPS (DoH)'));
+		o.value('tcp://1.1.1.1', _('Cloudflare, over TCP'));
+		o.value('8.8.8.8', _('8.8.8.8 — Google, over TCP'));
 		o.validate = function(section, value) {
 			if (!value || /^[a-z0-9+]+:\/\//i.test(value))
 				return true;
@@ -198,9 +202,20 @@ return view.extend({
 			return _('Enter an address, a hostname, or a URL such as https://1.1.1.1/dns-query');
 		};
 
-		o = s.taboption('dns', form.Value, 'dns_port', _('DNS inbound port'));
+		// Not "the DNS port". Clients keep asking dnsmasq on 53; this is where
+		// dnsmasq forwards to, inside the router. 53 is the value people try
+		// when DNS misbehaves, and the one that stops the tunnel from starting
+		// at all — refused here, and replaced by the daemon if it gets in some
+		// other way.
+		o = s.taboption('dns', form.Value, 'dns_port', _('DNS inbound port'),
+			_('An internal port on the router where the core answers DNS. Clients still use port 53; do not change this to fix DNS problems.'));
 		o.datatype = 'port';
 		o.default = '15353';
+		o.validate = function(section, value) {
+			if (String(value).trim() === '53')
+				return _('53 belongs to dnsmasq, the resolver clients talk to. The core cannot share it; leave this at 15353.');
+			return true;
+		};
 
 		// --- routing ---
 

@@ -34,7 +34,9 @@ config xwrt 'main'
 	# redirect = hijack port 53 in the firewall
 	# off      = leave DNS alone
 	option dns_mode 'dnsmasq'
-	option dns '1.1.1.1'
+	# Upstream resolver, asked through the tunnel. A URL is DNS over HTTPS (one
+	# kept-open connection); a bare address is DNS over TCP (a new one per query).
+	option dns 'https://1.1.1.1/dns-query'
 
 	# Also proxy traffic the router itself originates.
 	option proxy_router '0'

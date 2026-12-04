@@ -118,6 +118,16 @@ func (s *Store) load() (*Data, error) {
 		if v := m.Get("dns"); v != "" {
 			st.DNS = v
 		}
+		// The bare 1.1.1.1 every installation before 1.0.32 was shipped with
+		// is read as the new default. A configuration is kept across an
+		// upgrade, so without this the faster resolver would reach only new
+		// installs, and the devices that already have the slow one would keep
+		// it for good. Asking for TCP on purpose is still possible and is left
+		// alone: written as tcp://1.1.1.1 it no longer matches. See
+		// model.Defaults for what the difference measured.
+		if st.DNS == model.LegacyDNS {
+			st.DNS = model.DefaultDNS
+		}
 		if v := m.Get("dns_mode"); v != "" {
 			st.DNSMode = model.DNSMode(v)
 		}
@@ -169,8 +179,15 @@ func (s *Store) load() (*Data, error) {
 		st.BypassIP = m.List("bypass_ip")
 		st.BypassMAC = m.List("bypass_mac")
 	}
-	d.Settings.Normalize()
 	d.Warnings = checkUnknownOptions(pkg)
+	if d.Settings.DNSPort == model.ReservedDNSPort {
+		d.Warnings = append(d.Warnings, fmt.Sprintf(
+			"dns_port %d cannot work: that port belongs to dnsmasq, and the core's "+
+				"resolver sits behind it. Using %d instead; set dns_port to something "+
+				"other than %d to silence this.",
+			model.ReservedDNSPort, model.Defaults().DNSPort, model.ReservedDNSPort))
+	}
+	d.Settings.Normalize()
 
 	for _, sec := range pkg.OfType(typeProfile) {
 		p := model.Profile{

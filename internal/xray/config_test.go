@@ -280,6 +280,52 @@ func TestDNSOffOmitsDNSPieces(t *testing.T) {
 	}
 }
 
+// The resolver setting may be a URL; the DNS inbound's destination and the DNS
+// outbound's forwarding address may not. They were given the setting as
+// written, so with DoH configured — the recommended choice — both were told
+// to connect to a host called "https://1.1.1.1/dns-query".
+func TestDNSAddressesAreHostsEvenWhenTheResolverIsAURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://1.1.1.1/dns-query":     "1.1.1.1",
+		"https://dns.google/dns-query":  "dns.google",
+		"tcp://1.1.1.1":                 "1.1.1.1",
+		"tcp://9.9.9.9:53":              "9.9.9.9",
+		"8.8.8.8":                       "8.8.8.8",
+		"https://[2606:4700::1111]/dns": "2606:4700::1111",
+	} {
+		s := settings()
+		s.DNS = in
+		cfg, err := Build(Options{Profile: realityProfile(), Settings: s})
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		seen := 0
+		for _, ib := range cfg.Inbounds {
+			if ib.Tag == TagDNSIn {
+				seen++
+				if got := ib.Settings.(map[string]any)["address"]; got != want {
+					t.Errorf("dns %q: inbound address %v, want %q", in, got, want)
+				}
+			}
+		}
+		for _, ob := range cfg.Outbounds {
+			if ob.Tag == TagDNSOut {
+				seen++
+				if got := ob.Settings.(map[string]any)["address"]; got != want {
+					t.Errorf("dns %q: outbound address %v, want %q", in, got, want)
+				}
+			}
+		}
+		if seen != 2 {
+			t.Fatalf("dns %q: found %d of the two DNS pieces", in, seen)
+		}
+		// The resolver itself is still used as written.
+		if last := cfg.DNS.Servers[len(cfg.DNS.Servers)-1]; last != upstreamDNS(in) {
+			t.Errorf("dns %q: resolver %v", in, last)
+		}
+	}
+}
+
 func TestBuildRejectsIncompleteProfile(t *testing.T) {
 	p := realityProfile()
 	p.PublicKey = ""

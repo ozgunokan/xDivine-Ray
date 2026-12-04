@@ -788,6 +788,13 @@ type Settings struct {
 // somewhere else sets update_repo and never touches this.
 const DefaultUpdateRepo = "ozgunokan/xDivine-Ray"
 
+// DefaultDNS is the upstream resolver a new installation uses; LegacyDNS is the
+// one every installation before 1.0.32 was shipped with. See Defaults.
+const (
+	DefaultDNS = "https://1.1.1.1/dns-query"
+	LegacyDNS  = "1.1.1.1"
+)
+
 // Defaults returns the built-in settings used when /etc/config/xwrt is absent
 // or incomplete.
 func Defaults() Settings {
@@ -800,7 +807,14 @@ func Defaults() Settings {
 		DNSPort:   15353,
 		APIPort:   8787,
 		StatsPort: 10085,
-		DNS:       "1.1.1.1",
+		// DNS over HTTPS rather than the bare address it used to be. A bare
+		// address is DNS over TCP, and the core opens a fresh connection —
+		// through the tunnel, so a fresh handshake to the server — for every
+		// query; DoH keeps one HTTP/2 connection and asks everything over it.
+		// Measured on an LTE line through the tunnel, a burst of fifteen cold
+		// lookups the way a phone makes them: 140–170 ms median over DoH,
+		// 280–350 ms over TCP. That is the wait before every new site opens.
+		DNS:       DefaultDNS,
 		DNSMode:   DNSDnsmasq,
 		LogLevel:  "warning",
 		AllowLAN:  true,
@@ -841,6 +855,17 @@ func Defaults() Settings {
 	}
 }
 
+// ReservedDNSPort is the one value dns_port can never take.
+//
+// It looks like the right answer — "DNS port", so 53 — and it is the one
+// number guaranteed not to work. The core's resolver is a second resolver
+// behind dnsmasq, which already holds 53 on every OpenWrt device, so the core
+// cannot start ("port 53 is already in use"). And if it could, dnsmasq would be
+// told to forward to 127.0.0.1#53, which is itself. People set it while trying
+// to fix DNS, after which the tunnel would not come up at all; it is put back
+// to the default instead, with a warning naming what was done.
+const ReservedDNSPort = 53
+
 // Normalize fills in zero values with defaults so a partially written UCI file
 // still produces a usable configuration.
 func (s *Settings) Normalize() {
@@ -860,7 +885,7 @@ func (s *Settings) Normalize() {
 	if s.TProxPort == 0 {
 		s.TProxPort = d.TProxPort
 	}
-	if s.DNSPort == 0 {
+	if s.DNSPort == 0 || s.DNSPort == ReservedDNSPort {
 		s.DNSPort = d.DNSPort
 	}
 	if s.APIPort == 0 {

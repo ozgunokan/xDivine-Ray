@@ -544,7 +544,7 @@ func Build(o Options) (*Config, error) {
 			Port:     s.DNSPort,
 			Protocol: "dokodemo-door",
 			Settings: map[string]any{
-				"address": s.DNS,
+				"address": upstreamHost(s.DNS),
 				"port":    53,
 				"network": "tcp,udp",
 			},
@@ -633,7 +633,7 @@ func Build(o Options) (*Config, error) {
 			Tag:      TagDNSOut,
 			Protocol: "dns",
 			Settings: map[string]any{
-				"address": s.DNS,
+				"address": upstreamHost(s.DNS),
 				"port":    53,
 				"network": "tcp",
 			},
@@ -1210,6 +1210,28 @@ func sniffWanted(s *model.Settings, rules []model.Rule) bool {
 // The default stays TCP, because it works against any resolver, and a resolver
 // someone typed in may have no DoH endpoint at all. The Settings field offers
 // both and explains the difference.
+// upstreamHost is the server's own address, for the places that want a host
+// rather than a resolver URL: the DNS inbound's fixed destination, and the
+// address the DNS outbound sends everything that is not an A or AAAA query to.
+//
+// Both used to be given the setting as written. That is the same thing for a
+// bare address and nonsense for a URL — the core was handed
+// "https://1.1.1.1/dns-query" as a host name to connect to — so the
+// recommended setting was the one that left those two pointing nowhere.
+func upstreamHost(addr string) string {
+	v := strings.TrimSpace(addr)
+	if i := strings.Index(v, "://"); i >= 0 {
+		v = v[i+3:]
+		if j := strings.IndexAny(v, "/?#"); j >= 0 {
+			v = v[:j]
+		}
+	}
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		return h
+	}
+	return strings.Trim(v, "[]")
+}
+
 func upstreamDNS(addr string) string {
 	v := strings.TrimSpace(addr)
 	if v == "" {
