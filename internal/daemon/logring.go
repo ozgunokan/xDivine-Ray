@@ -42,6 +42,9 @@ type LogRing struct {
 	faults *faultTally
 
 	sink *syslogSink
+	// gate thins out what the child processes repeat on its way to the system
+	// log. The ring itself still gets every line.
+	gate *syslogGate
 }
 
 // NewLogRing returns a ring holding size entries and a journal of the last 100
@@ -56,6 +59,7 @@ func NewLogRing(size int) *LogRing {
 		subs:    map[int]chan model.LogEntry{},
 		faults:  newFaultTally(40),
 		sink:    newSyslogSink("xwrt"),
+		gate:    newSyslogGate(),
 	}
 }
 
@@ -238,6 +242,7 @@ func (r *LogRing) AddProcessLine(source model.Source, line string) {
 		return
 	}
 	level := classify(line)
+	gated := true
 	// Counted here rather than in emit, because this is the only path a child
 	// process takes. The daemon's own messages are not counted: they are
 	// written deliberately, one per event, and a daemon message repeating four
@@ -254,9 +259,18 @@ func (r *LogRing) AddProcessLine(source model.Source, line string) {
 				return
 			}
 			line += note
+			// Already one line per burst; the gate would only hide the bursts.
+			gated = false
 		}
 	}
-	r.emit(level, source, model.StepNone, line)
+	sys := line
+	mirror := true
+	if gated && r.gate != nil && level.AtLeast(model.LevelWarn) {
+		var note string
+		note, mirror = r.gate.pass(line, gateNow())
+		sys = line + note
+	}
+	r.write(level, source, model.StepNone, line, sys, mirror)
 }
 
 // Faults returns the errors the child processes keep repeating, most frequent
@@ -274,9 +288,18 @@ func (r *LogRing) ResetFaults() {
 	if r.faults != nil {
 		r.faults.reset()
 	}
+	if r.gate != nil {
+		r.gate.reset()
+	}
 }
 
 func (r *LogRing) emit(level model.Level, source model.Source, step model.Step, msg string) {
+	r.write(level, source, step, msg, msg, true)
+}
+
+// write records one entry. msg goes in the ring; sys is what the system log
+// gets, if mirror allows it at all.
+func (r *LogRing) write(level model.Level, source model.Source, step model.Step, msg, sys string, mirror bool) {
 	e := model.LogEntry{
 		Time:    time.Now().Format(time.RFC3339),
 		Level:   level,
@@ -308,12 +331,12 @@ func (r *LogRing) emit(level model.Level, source model.Source, step model.Step, 
 	// Warnings and errors are mirrored to the system log so they outlive this
 	// process. Info and debug are not: they would flood logd on a busy router
 	// and they are the entries least likely to be wanted after a restart.
-	if r.sink != nil && level.AtLeast(model.LevelWarn) {
+	if mirror && r.sink != nil && level.AtLeast(model.LevelWarn) {
 		prefix := string(source)
 		if step != model.StepNone {
 			prefix += "/" + string(step)
 		}
-		r.sink.Write(level, prefix+": "+msg)
+		r.sink.Write(level, prefix+": "+sys)
 	}
 }
 
