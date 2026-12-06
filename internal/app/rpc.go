@@ -156,10 +156,14 @@ func rpcMethods() map[string]rpcMethod {
 		"connect": {
 			// One field for both kinds of target: profile and group IDs come
 			// from the same generator, so the daemon resolves either.
-			Signature: map[string]any{"id": "str"},
+			// client_time is the browser's clock, for a device whose own is
+			// weeks out (see daemon.ClockFromBrowser). A string, because ubus
+			// checks numbers as 32-bit and milliseconds do not fit.
+			Signature: map[string]any{"id": "str", "client_time": "str"},
 			Call: func(args map[string]any) ([]byte, error) {
 				return fetch(http.MethodPost, "/api/connect", map[string]any{
-					"id": str(args["id"]),
+					"id":          str(args["id"]),
+					"client_time": str(args["client_time"]),
 				})
 			},
 		},

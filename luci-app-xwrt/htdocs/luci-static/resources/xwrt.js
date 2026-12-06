@@ -91,9 +91,18 @@ var callDeleteGroup = rpc.declare({
 
 // One connect call serves both kinds of target: the daemon resolves the id
 // against profiles and groups alike.
-var callConnect = rpc.declare({
-	object: 'xwrt', method: 'connect', params: [ 'id' ]
+//
+// The browser's clock goes along. A router with no battery can boot weeks out,
+// and with no tunnel yet it has no way to ask anyone the time — but the computer
+// pressing Connect is on the LAN and almost always knows it. The daemon uses it
+// only when the router is clearly wrong; it is what LuCI's "Sync with browser"
+// button does, done when it is needed. A string: ubus checks numbers as 32-bit.
+var callConnectRaw = rpc.declare({
+	object: 'xwrt', method: 'connect', params: [ 'id', 'client_time' ]
 });
+function callConnect(id) {
+	return callConnectRaw(id, String(Date.now()));
+}
 var callDisconnect = rpc.declare({ object: 'xwrt', method: 'disconnect' });
 
 var callImport = rpc.declare({

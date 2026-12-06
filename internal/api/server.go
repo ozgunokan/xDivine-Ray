@@ -956,6 +956,20 @@ type connectRequest struct {
 	ID        string `json:"id"`
 	ProfileID string `json:"profile_id"`
 	GroupID   string `json:"group_id"`
+
+	// ClientTime is the browser's clock, in milliseconds since the epoch, as a
+	// string: ubus validates numbers as 32-bit, which milliseconds overflow.
+	// Used to set a device clock that is clearly wrong (see ClockFromBrowser).
+	ClientTime string `json:"client_time"`
+}
+
+// clientTime is the browser's clock, or the zero time if none was sent.
+func (r connectRequest) clientTime() time.Time {
+	ms, err := strconv.ParseInt(r.ClientTime, 10, 64)
+	if err != nil || ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
 }
 
 func (r connectRequest) target() string {
@@ -970,6 +984,8 @@ func (r connectRequest) target() string {
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	var req connectRequest
 	_ = decodeJSON(r, &req) // an empty body means "use the stored selection"
+	// Before connecting, because a clock weeks out is what stops the connect.
+	s.engine.ClockFromBrowser(req.clientTime())
 	if err := s.engine.Connect(req.target()); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

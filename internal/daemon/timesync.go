@@ -244,6 +244,67 @@ func agreedTime(seen []time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// The browser's clock.
+//
+// Both checks above need the network, and the device this is written for has
+// none until the tunnel is up. Measured on one: it booted believing it was the
+// day its firmware was built, three weeks back. That is after clockFloorDate,
+// so nothing was checked before connecting; the tunnel never came up, so
+// nothing was checked after. What fixed it was LuCI's own "Sync with browser"
+// button, pressed by hand.
+//
+// The person pressing Connect is looking at a computer whose clock is almost
+// certainly right, and that computer is on the LAN, which needs no tunnel. So
+// the interface sends its time along with the connect, and the daemon uses it
+// when the device's own clock is clearly wrong — the same thing the LuCI button
+// does, done when it is needed.
+//
+// Trusted where a network host is not: this time arrives through a logged-in
+// LuCI session, from the device's operator, as LuCI's button already trusts it.
+// It is still not trusted over the network check: while the tunnel is up that
+// check has run with two sources agreeing, and a browser on a laptop with a
+// wrong clock must not undo it.
+
+// browserClockFloor is how far the device must be from the browser before the
+// browser's time is used. Wider than clockFloor: the time is a page's Date.now(),
+// read a moment before the request left, and an ordinary PC drifts by seconds.
+const browserClockFloor = 30 * time.Second
+
+// ClockFromBrowser sets the system clock from the time the interface sent, if the
+// device is clearly wrong and the tunnel is not up to say otherwise.
+func (e *Engine) ClockFromBrowser(browser time.Time) {
+	if clockLooksUnset(browser) {
+		// No time sent (the zero time, which is year 1) and a browser in 1970
+		// are both "before this software existed", so neither is a source.
+		return
+	}
+	e.mu.Lock()
+	wanted, connected := e.settings.SyncTime, e.connected
+	e.mu.Unlock()
+	if !wanted || connected {
+		return
+	}
+
+	before := clockNow()
+	skew := browser.Sub(before)
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew < browserClockFloor {
+		return
+	}
+	step := e.Log.Step(model.StepConfig)
+	if err := setSystemClock(browser); err != nil {
+		step.Warnf("this device's clock is %s out (it says %s, the browser says %s) "+
+			"and it could not be set: %v", skew.Round(time.Second),
+			before.Format(time.RFC3339), browser.Format(time.RFC3339), err)
+		return
+	}
+	step.Infof("the clock was %s out (it said %s) and has been set from the "+
+		"browser: %s", skew.Round(time.Second), before.Format(time.RFC3339),
+		browser.Format(time.RFC3339))
+}
+
 // clockSyncWanted reads the setting without holding anything the connect path
 // needs.
 func (e *Engine) clockSyncWanted() bool {
