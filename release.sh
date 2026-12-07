@@ -680,7 +680,7 @@ echo "==> removing files"
 rm -f /usr/sbin/xwrt /usr/sbin/xwrtd /etc/init.d/xwrt \
 	/usr/libexec/rpcd/xwrt /usr/libexec/xwrt-teardown \
 	/etc/hotplug.d/firewall/99-xwrt /etc/hotplug.d/iface/99-xwrt \
-	/etc/uci-defaults/99-xwrt
+	/etc/uci-defaults/99-xwrt /etc/xwrt-line.log
 rm -rf /www/luci-static/resources/view/xwrt /www/luci-static/resources/xwrt
 rm -f /www/luci-static/resources/xwrt.js \
 	/usr/share/luci/menu.d/luci-app-xwrt.json \

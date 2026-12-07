@@ -117,6 +117,18 @@ func upstreamVerdict(connected bool, before, after wanPrint) upstreamAction {
 func (e *Engine) UpstreamChanged(iface string) error {
 	e.mu.Lock()
 	target := e.activeTargetLocked()
+	// Not connected, but meant to be: the line coming back is the moment to
+	// try again, not whenever the retry loop next wakes (see retry.go).
+	if target == "" {
+		if d, err := e.store.Load(); err == nil && meantOn(d.Settings) {
+			e.Log.Step(model.StepDetect).Infof("%s came up while the VPN is on "+
+				"and not connected; trying to connect now", iface)
+			noteLine(iface, iface+" came up while the VPN was down")
+			e.startRetryLocked()
+			e.mu.Unlock()
+			return nil
+		}
+	}
 	before := wanPrintOf(e.env)
 	if target != "" {
 		e.refreshEnvLocked()

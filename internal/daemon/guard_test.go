@@ -31,7 +31,21 @@ func TestMain(m *testing.M) {
 	guardThere = func() bool { return fakeGuard.up }
 	guardSupported = func(*netenv.Env) bool { return true }
 	resolverUID = func() (int, bool) { return 453, true }
-	os.Exit(m.Run())
+	// Nor may a test leave a retry loop dialling after it returns: the loop's
+	// start is counted (Engine.retryStarts) and its body tested directly.
+	spawnRetry = func(func()) {}
+	// Nor write /etc, nor ask a modem; and line notes are written at once, so
+	// a test can read them back.
+	dir, err := os.MkdirTemp("", "xwrt-daemon-test")
+	if err != nil {
+		panic(err)
+	}
+	LineLogPath = dir + "/line.log"
+	noteLineAsync = func(f func()) { f() }
+	lineSignal = func(string) string { return "" }
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // The router's resolver is held in with the rest, in the DNS mode where it is

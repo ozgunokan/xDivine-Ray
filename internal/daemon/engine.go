@@ -81,6 +81,14 @@ type Engine struct {
 	stopCh    chan struct{}
 	closeOnce sync.Once
 
+	// The retry loop for a connection that failed while the VPN is on. See
+	// retry.go. retrying says one is running (or Restore's, which does the
+	// same job at startup); retryKick wakes it; retryStarts counts, for tests.
+	retrying    bool
+	retryKick   chan struct{}
+	retryStarts int
+	retrySince  time.Time
+
 	// updater holds what the daemon last learned about releases, and whether an
 	// install is in flight. Its own lock: an update check talks to the network
 	// and must not hold the lock the whole interface waits on.
@@ -163,7 +171,8 @@ func New(store *ucicfg.Store, uci *ucicfg.UCI, log *LogRing) *Engine {
 	// 300 samples at two seconds is ten minutes of history, a few tens of
 	// kilobytes.
 	e := &Engine{store: store, uci: uci, Log: log, history: NewHistory(300),
-		fwWatch: newFWWatch(), stopCh: make(chan struct{})}
+		fwWatch: newFWWatch(), stopCh: make(chan struct{}),
+		retryKick: make(chan struct{}, 1)}
 	// Said in the log as well as on the status page, because the person who
 	// notices this is usually reading a log somebody asked them for.
 	e.fwWatch.onDown = func(reason string) {
@@ -341,6 +350,15 @@ func (e *Engine) Connect(targetID string) error {
 		e.fallBackLocked(was, targetID)
 		if !e.connected && !wasOn {
 			e.lowerGuardLocked()
+		}
+		// The VPN is on and is now down: keep trying rather than leave the LAN
+		// behind the guard until somebody notices. See retry.go. (A failed
+		// first connect from off leaves the stored settings off, so it is not
+		// retried.)
+		if !e.connected {
+			if d, lerr := e.store.Load(); lerr == nil && meantOn(d.Settings) {
+				e.startRetryLocked()
+			}
 		}
 		return err
 	}
@@ -1190,6 +1208,20 @@ func (e *Engine) Restore() {
 	if !wouldRestore(data.Settings) {
 		return
 	}
+	// This is the retry loop at startup; a failed connect inside it must not
+	// start a second one (see retry.go).
+	e.mu.Lock()
+	if e.retrying {
+		e.mu.Unlock()
+		return
+	}
+	e.retrying = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.retrying = false
+		e.mu.Unlock()
+	}()
 
 	// And then it keeps trying, for as long as the daemon is running.
 	//
@@ -1242,7 +1274,8 @@ func (e *Engine) Restore() {
 			}
 			return false
 		},
-		e.sleep,
+		// The line coming up wakes this too (UpstreamChanged).
+		e.retryWait,
 	)
 	if n > 1 {
 		e.Log.Infof("auto-connect at startup succeeded on attempt %d", n)

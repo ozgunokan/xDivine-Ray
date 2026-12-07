@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,13 +198,17 @@ func (e *Engine) checkLine(now time.Time) {
 			"none back since %s. The tunnel cannot work over it, so failures "+
 			"elsewhere (DNS above all) are this; %s",
 			dev, waited, since.Format("15:04:05"), advice)
+		noteLine(iface, fmt.Sprintf("line stopped answering on %s (nothing back since %s, %d packets out)",
+			dev, since.Format("15:04:05"), waited))
 	case lineRecovered:
 		step.Infof("the line on %s is answering again", dev)
+		noteLine(iface, "line answering again on "+dev)
 	}
 
 	if restart {
 		step.Warnf("restarting %s (ifup %s) because the line has not answered since %s",
 			dev, iface, since.Format("15:04:05"))
+		noteLine(iface, "restarting "+iface+" (wan_restart)")
 		// Not under the lock and not waited on: ifup returns at once, and the
 		// rebuild comes back in through the hotplug announcement.
 		go func() {

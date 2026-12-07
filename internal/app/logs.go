@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"xwrt/internal/daemon"
 	"xwrt/internal/model"
 	"xwrt/internal/selftest"
 )
@@ -109,6 +110,22 @@ func runLogs(args []string) error {
 		fmt.Printf("\nlast failure: %s\n", describeLastError(res.LastError))
 	}
 	return nil
+}
+
+// runLineLog implements `xwrt line-log`: the line log is a file the daemon
+// writes (see daemon/linelog.go), read here directly so it works with the
+// daemon stopped too.
+func runLineLog() error {
+	b, err := os.ReadFile(daemon.LineLogPath)
+	if os.IsNotExist(err) {
+		fmt.Println("no line events recorded yet")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(b)
+	return err
 }
 
 // runLogErrors implements `xwrt errors [limit] [--json]`. It reads the error

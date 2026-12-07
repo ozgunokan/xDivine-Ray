@@ -80,6 +80,8 @@ func RunCLI(argv []string) int {
 		err = runLogs(args)
 	case "errors":
 		err = runLogErrors(args)
+	case "line-log", "linelog":
+		err = runLineLog()
 	case "clear-error":
 		err = runClearError()
 	case "clear-errors":
@@ -577,6 +579,7 @@ func usage() {
                                  level, source or step, e.g. xwrt logs 50 error
                                  or xwrt logs debug
   xwrt errors [n]                failures only, with cause and suggested fix
+  xwrt line-log                  when the line dropped and came back (kept across reboots)
   xwrt clear-error               dismiss the failure shown in status
   xwrt clear-errors              empty the failure journal
   xwrt clear-log                 empty the log as well as the journal

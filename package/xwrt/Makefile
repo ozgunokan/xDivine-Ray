@@ -196,6 +196,8 @@ else
 	# must not, or the LAN stays offline with nothing left to explain it.
 	nft delete table inet xwrt_guard >/dev/null 2>&1
 fi
+# The line log is the daemon's, written at run time; nothing else removes it.
+rm -f /etc/xwrt-line.log
 exit 0
 endef
 
